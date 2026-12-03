@@ -1,0 +1,69 @@
+#!/bin/sh
+set -eu
+ROOT=${YAM_ROOT:-/data/yam}
+DATA=${ALICE_STATION_DATA:-$ROOT/var/local.yartc-station}
+BIN=$ROOT/bin/yartc-station-core
+SELF=$ROOT/share/local.yartc-station/service.sh
+MANAGER=$DATA/manager.pid
+CHILD=$DATA/child.pid
+export GOMEMLIMIT=32MiB GOGC=70
+owned_manager(){ [ -r "$MANAGER" ] || return 1; p=$(cat "$MANAGER"); [ -r "/proc/$p/cmdline" ] && tr '\000' ' ' <"/proc/$p/cmdline" | grep -Fq "$SELF run"; }
+owned_child(){ [ -r "$CHILD" ] || return 1; c=$(cat "$CHILD"); [ -r "/proc/$c/exe" ] && [ "$(readlink "/proc/$c/exe")" = "$(readlink -f "$BIN")" ]; }
+case "${1:-status}" in
+setup)
+ [ "$(id -u)" = 0 ] || { echo 'Root required'; exit 1; }
+ [ "$#" = 3 ] || { echo 'setup <private-dashboard.json> <private-exit.json>'; exit 2; }
+ mkdir -p "$DATA";chmod 700 "$DATA"
+ "$BIN" --data "$DATA" --setup "$2"
+ cp "$3" "$DATA/exit.json";chmod 600 "$DATA/exit.json"
+ chown -R 20070:20070 "$DATA"
+ echo 'Setup complete. Initial panel password is in admin-password.txt.'
+ ;;
+enable)
+ [ -s "$DATA/dashboard.json" ] || { echo 'Run setup first'; exit 1; }
+ touch "$DATA/autostart"
+ target=/etc/init.d/S99yartc
+ if [ -e "$target" ] && ! grep -q yartc-owned-init "$target"; then echo 'Unrelated init file exists'; exit 1; fi
+ original_ro=0
+ if awk '$2=="/" && $4 ~ /(^|,)ro(,|$)/ {f=1} END {exit !f}' /proc/mounts; then original_ro=1;mount -o remount,rw /;trap 'mount -o remount,ro /' EXIT INT TERM;fi
+ printf '#!/bin/sh\n# yartc-owned-init\nYAM_ROOT="%s"\nexport YAM_ROOT\ncase "$1" in start) [ ! -e "%s/autostart" ] || "%s/bin/yartc-station" start;; stop) "%s/bin/yartc-station" stop;; esac\n' "$ROOT" "$DATA" "$ROOT" "$ROOT" > "$target"
+ chmod 755 "$target"
+ if [ "$original_ro" = 1 ];then mount -o remount,ro /;trap - EXIT INT TERM;fi
+ "$ROOT/bin/yartc-station" start
+ ;;
+disable) rm -f "$DATA/autostart";"$ROOT/bin/yartc-station" stop;;
+start)
+ if owned_manager;then echo 'Station service already running';exit 0;fi
+ nohup /bin/sh "$SELF" run >"$DATA/manager.log" 2>&1 </dev/null &
+ echo 'Station service starting; HTTPS dashboard port 8789'
+ ;;
+stop)
+ if owned_manager;then kill -TERM "$p";n=0;while owned_manager && [ "$n" -lt 15 ];do sleep 1;n=$((n+1));done;fi
+ echo 'Station service stopped'
+ ;;
+status) if owned_manager;then echo 'Station service running';else echo 'Station service stopped';fi;;
+info)
+ echo 'HTTPS dashboard: https://<station-address>:8789/'
+ echo "Initial password: $DATA/admin-password.txt"
+ ;;
+run)
+ [ "$(id -u)" = 0 ] || { echo 'Root manager required';exit 1; }
+ if owned_manager;then echo 'Manager exists';exit 1;fi
+ umask 077;echo $$ >"$MANAGER";COMMENT=yartc-station-$$
+ rule(){ iptables "$@" OUTPUT -p tcp --dport 5081 -m owner --uid-owner 0 -m comment --comment "$COMMENT" -j REJECT; }
+ cleanup(){ trap - EXIT INT TERM;if owned_child;then kill -TERM "$c" 2>/dev/null||true;n=0;while owned_child && [ "$n" -lt 10 ];do sleep 1;n=$((n+1));done;if owned_child;then kill -KILL "$c" 2>/dev/null||true;fi;fi;rule -D 2>/dev/null||true;rm -f "$MANAGER" "$CHILD"; }
+ trap cleanup EXIT;trap 'cleanup;exit 0' INT TERM
+ (parent=$$;while [ -r "/proc/$parent/cmdline" ] && tr '\000' ' ' <"/proc/$parent/cmdline" | grep -Fq "$SELF run";do sleep 5;done;rule -D 2>/dev/null||true) >/dev/null 2>&1 </dev/null &
+ while :;do
+  if [ -f "$DATA/receiver.enabled" ];then rule -C 2>/dev/null||rule -I;fi
+  nohup "$BIN" --data "$DATA" --drop-uid 20070 >"$DATA/service.log" 2>&1 </dev/null &
+  echo $! >"$CHILD";sleep 1
+  while owned_child;do
+   if [ -f "$DATA/receiver.enabled" ];then rule -C 2>/dev/null||rule -I;else rule -D 2>/dev/null||true;fi
+   sleep 2
+  done
+  rule -D 2>/dev/null||true;sleep 3
+ done
+ ;;
+*) echo 'Usage: yartc-station setup|enable|disable|start|stop|status|info';exit 2;;
+esac

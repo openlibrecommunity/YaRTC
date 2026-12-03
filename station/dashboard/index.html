@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YARTC</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/qr.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <div id="login" hidden>
+      <form id="loginForm" aria-label="Вход">
+        <input type="password" id="password" aria-label="Пароль" aria-describedby="loginError" placeholder="Пароль" autocomplete="current-password" required>
+        <button>Войти</button>
+      </form>
+      <p id="loginError" role="alert"></p>
+    </div>
+
+    <section id="dashboard" aria-label="Панель колонки" hidden>
+      <header class="panel-header">
+        <h1 id="panelTitle" hidden>Настройки</h1>
+        <div id="pairActions">
+          <button id="pair" class="secondary icon-button" aria-label="Новый QR" title="Новый QR">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 4v5h-5m5 0a8 8 0 1 0 0 6"/>
+            </svg>
+          </button>
+          <button id="copy" class="secondary icon-button" aria-label="Копировать ссылку" title="Копировать ссылку" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="8" y="8" width="12" height="12" rx="2"/>
+              <path d="M16 4H6a2 2 0 0 0-2 2v10"/>
+            </svg>
+          </button>
+        </div>
+        <button id="settingsToggle" class="secondary icon-button" type="button" aria-label="Настройки" title="Настройки" aria-controls="settingsPanel" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h5m4 0h7M4 17h9m4 0h3"/>
+            <circle cx="11" cy="7" r="2"/>
+            <circle cx="15" cy="17" r="2"/>
+          </svg>
+        </button>
+      </header>
+
+      <div id="pairPanel">
+        <div id="pairBox" hidden>
+          <div id="qr"></div>
+          <input id="pairURI" aria-label="Ссылка для привязки" readonly spellcheck="false">
+        </div>
+        <p id="pairMessage" class="panel-message" role="status"></p>
+      </div>
+
+      <div id="settingsPanel" hidden>
+        <form id="settings">
+          <label>Имя колонки<input id="stationLabel" maxlength="80"></label>
+          <label class="check"><input id="enabled" type="checkbox"> Принимать VPN-звонки</label>
+          <label>Выход в интернет
+            <select id="mode">
+              <option value="direct">Напрямую</option>
+              <option value="socks5">SOCKS5</option>
+              <option value="http">HTTP CONNECT</option>
+            </select>
+          </label>
+          <div id="proxyFields" hidden>
+            <label>Адрес прокси<input id="address" placeholder="proxy.example:1080" autocomplete="off"></label>
+            <label>Логин<input id="username" autocomplete="off"></label>
+            <label>Пароль прокси<input id="proxyPassword" type="password" autocomplete="new-password" placeholder="Оставить прежний"></label>
+          </div>
+          <button>Сохранить</button>
+        </form>
+        <p id="settingsMessage" class="panel-message" role="status"></p>
+      </div>
+    </section>
+    <p id="message" role="status"></p>
+  </main>
+</body>
+</html>
