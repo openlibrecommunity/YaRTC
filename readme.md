@@ -4,7 +4,7 @@
 
 VPN over a Yandex Station.
 
-<a href="https://count.owenewans.org/uzbekAI/YaRTC?theme=moebooru-h&notitle"><img src="https://count.owenewans.org/uzbekAI/YaRTC?theme=moebooru-h&notitle" alt="repository views"></a>
+<a href="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru-h&notitle"><img src="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru-h&notitle" alt="repository views"></a>
 
 `go` `kotlin` `android` `bergamot`
 
