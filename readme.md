@@ -18,6 +18,8 @@ VPN over a Yandex Station.
 go tool mage -d station package
 ```
 
+The `package` target downloads `yam-publish` from [YAM 0.2.5](https://github.com/nyakokitsu/yam/releases/tag/yam-v0.2.5) for the build host and verifies its SHA-256 checksum. Set `YAM_PUBLISH` to use a local executable instead.
+
 Copy station/dist/YARTC-station-bergamot.yampkg to the speaker, also copy exit.json and dashboard-setup.json files to the speaker.
 
 Run as root from the directory with the package:

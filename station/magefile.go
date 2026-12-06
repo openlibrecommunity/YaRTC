@@ -28,9 +28,9 @@ func Package() error {
 	if err := Build(); err != nil {
 		return err
 	}
-	publisher := os.Getenv("YAM_PUBLISH")
-	if publisher == "" {
-		publisher = "yam-publish"
+	publisher, err := yamPublisher()
+	if err != nil {
+		return err
 	}
 	out := filepath.Join("dist", "YARTC-station-bergamot.yampkg")
 	if err := sh.RunV(publisher, "pack", "--source", "yam", "--platform", "bergamot",
