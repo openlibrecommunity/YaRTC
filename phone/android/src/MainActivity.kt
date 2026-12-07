@@ -61,7 +61,7 @@ class MainActivity:Activity(){
 
  override fun onCreate(saved:Bundle?){
   super.onCreate(saved);tab=saved?.getInt("tab")?:0;window.statusBarColor=barBg;window.navigationBarColor=bg
-  try{val pending=File(filesDir,"incoming.private.json");if(pending.exists()){try{require(pending.length()<=65536);val cfg=JSONObject(pending.readText());Vault.validate(cfg);Vault.save(this,cfg)}finally{pending.delete()}};Vault.migrate(this)}catch(_:Exception){toast("Не удалось прочитать конфигурацию")}
+  try{val pending=File(filesDir,"incoming.private.json");if(pending.exists()){try{require(pending.length()<=65536);val cfg=JSONObject(pending.readText());Vault.validate(cfg);Vault.save(this,cfg)}finally{pending.delete()}};CloudSdk.consumePending(this);Vault.migrate(this)}catch(_:Exception){toast("Не удалось прочитать конфигурацию")}
   build();if(saved==null)intent?.data?.let{handlePair(it.toString())}
  }
  override fun onSaveInstanceState(outState:Bundle){super.onSaveInstanceState(outState);outState.putInt("tab",tab)}
@@ -223,8 +223,9 @@ class MainActivity:Activity(){
   section("Данные")
   val data=card()
   row(data,"add","Импортировать файл конфигурации",null,accent){if(ConnectionService.running)toast("Сначала отключите VPN")else pickFile()}
+  row(data,"open","Экспорт cloud.json (ADB)","Подготовить cloud.json для выгрузки по ADB",accent){work{val f=CloudSdk.exportForAdb(this);"cloud.json готов: "+f.name}}
   row(data,"trash","Удалить аккаунт и привязку","Ключи и сессия будут удалены с телефона",danger,danger){
-   dialog().setTitle("Удалить данные с телефона?").setMessage("Ключи и сессия будут удалены. Настройки колонки сохранятся.").setPositiveButton("Удалить"){_,_->if(ConnectionService.running)toast("Сначала отключите VPN") else {arrayOf("session","account","pair_draft").forEach{Vault.delete(this,it)};build()}}.setNegativeButton("Отмена",null).show()
+   dialog().setTitle("Удалить данные с телефона?").setMessage("Ключи и сессия будут удалены. Настройки колонки сохранятся.").setPositiveButton("Удалить"){_,_->if(ConnectionService.running)toast("Сначала отключите VPN") else {arrayOf("session","account","pair_draft","cloud").forEach{Vault.delete(this,it)};File(filesDir,"cloud.json").delete();getExternalFilesDir(null)?.let{File(it,"cloud.json").delete()};build()}}.setNegativeButton("Отмена",null).show()
   }
   section("О приложении")
   val about=card()
@@ -274,5 +275,5 @@ class MainActivity:Activity(){
   loginDialog=dialog().setTitle("Вход в Яндекс").setView(layout).setNegativeButton("Отмена"){_,_->cancel()}.setOnCancelListener{cancel()}.create();loginDialog?.show()
  }
  @Deprecated("Deprecated in Android")
- override fun onActivityResult(request:Int,result:Int,data:Intent?){super.onActivityResult(request,result,data);if(request==202){if(result==RESULT_OK)launchVPN();return};if(request==101&&result==RESULT_OK){val uri=data?.data?:return;work{val bytes=contentResolver.openInputStream(uri)!!.use{stream->val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(4096);while(true){val n=stream.read(buffer);if(n<0)break;require(out.size()+n<=65536);out.write(buffer,0,n)};out.toByteArray()};val cfg=JSONObject(String(bytes,Charsets.UTF_8));Vault.validate(cfg);Vault.save(this,cfg);Vault.migrate(this);"Конфигурация импортирована"}}}
+ override fun onActivityResult(request:Int,result:Int,data:Intent?){super.onActivityResult(request,result,data);if(request==202){if(result==RESULT_OK)launchVPN();return};if(request==101&&result==RESULT_OK){val uri=data?.data?:return;work{val bytes=contentResolver.openInputStream(uri)!!.use{stream->val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(4096);while(true){val n=stream.read(buffer);if(n<0)break;require(out.size()+n<=524288);out.write(buffer,0,n)};out.toByteArray()};val cfg=try{JSONObject(String(bytes,Charsets.UTF_8))}catch(_:Exception){null};if(cfg!=null&&!CloudSdk.isCloudOnlyJson(cfg)){require(bytes.size<=65536);Vault.validate(cfg);Vault.save(this,cfg);Vault.migrate(this);"Конфигурация импортирована"}else{CloudSdk.importCloud(this,bytes);"cloud.json импортирован"}}}}
 }

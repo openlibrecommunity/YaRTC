@@ -43,6 +43,13 @@ go tool mage -d phone/android build
 adb install -r phone/android/dist/YARTC-android-arm64.apk
 ```
 
+Pull or push `cloud.json` over ADB through the Android app:
+
+```sh
+go run ./phone/cmd/yartc-cloud pull --out cloud.json
+go run ./phone/cmd/yartc-cloud push cloud.json
+```
+
 ## usage
 
 Open `https://<station-ip>:8789/`
