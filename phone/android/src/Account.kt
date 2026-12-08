@@ -19,31 +19,60 @@ object Http {
   };c.sslSocketFactory=SSLContext.getInstance("TLS").apply{init(null,arrayOf(trust),null)}.socketFactory;c.hostnameVerifier=HostnameVerifier{_,session->val got=MessageDigest.getInstance("SHA-256").digest(session.peerCertificates[0].encoded).joinToString(""){"%02x".format(it)};got.equals(pin,true)}}
   c.connectTimeout=15000;c.readTimeout=20000;c.instanceFollowRedirects=false;c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36")
   cookies?.get(uri,emptyMap())?.forEach{(k,v)->c.setRequestProperty(k,v.joinToString("; "))};headers.forEach{(k,v)->c.setRequestProperty(k,v)}
-  try{if(body!=null){c.requestMethod="POST";c.doOutput=true;c.setRequestProperty("Content-Type",type);c.outputStream.use{it.write(body)}};cookies?.put(uri,c.headerFields.filterKeys{it!=null});val redirect=c.getHeaderField("Location");if(c.responseCode in listOf(301,302,303,307,308)&&redirect!=null&&pin==null&&uri.host=="passport.yandex.ru"){require(redirects<4);val next=uri.resolve(redirect);require(next.scheme=="https"&&next.host==uri.host);return request(next.toString(),if(c.responseCode in listOf(307,308))body else null,type,headers,cookies,null,redirects+1)};val ok=c.responseCode in 200..299;val input=if(ok)c.inputStream else c.errorStream;val data=input?.use{stream->val out=java.io.ByteArrayOutputStream();val b=ByteArray(4096);while(true){val n=stream.read(b);if(n<0)break;require(out.size()+n<=1048576);out.write(b,0,n)};out.toByteArray()}?:byteArrayOf();if(!ok){val message=try{JSONObject(String(data)).optString("error","HTTP ${c.responseCode}")}catch(_:Exception){"HTTP ${c.responseCode}"};throw java.io.IOException(message.take(160))};return data}finally{c.disconnect()}
+  try{if(body!=null){c.requestMethod="POST";c.doOutput=true;c.setRequestProperty("Content-Type",type);c.outputStream.use{it.write(body)}};cookies?.put(uri,c.headerFields.filterKeys{it!=null});val redirect=c.getHeaderField("Location");if(c.responseCode in listOf(301,302,303,307,308)&&redirect!=null&&pin==null&&isYandexHost(uri.host)){require(redirects<4);val next=uri.resolve(redirect);require(next.scheme=="https"&&isYandexHost(next.host));return request(next.toString(),if(c.responseCode in listOf(307,308))body else null,type,headers,cookies,null,redirects+1)};val ok=c.responseCode in 200..299;val input=if(ok)c.inputStream else c.errorStream;val data=input?.use{stream->val out=java.io.ByteArrayOutputStream();val b=ByteArray(4096);while(true){val n=stream.read(b);if(n<0)break;require(out.size()+n<=1048576);out.write(b,0,n)};out.toByteArray()}?:byteArrayOf();if(!ok){val message=try{val j=JSONObject(String(data,Charsets.UTF_8));j.optString("error_description").ifEmpty{j.optString("error").ifEmpty{j.optJSONArray("errors")?.join(", ")?:"HTTP ${c.responseCode}"}}}catch(_:Exception){"HTTP ${c.responseCode}"};throw java.io.IOException(message.take(160))};return data}finally{c.disconnect()}
  }
+ private fun isYandexHost(host:String?):Boolean{val h=host?.lowercase()?:return false;return h=="yandex.ru"||h.endsWith(".yandex.ru")||h=="yandex.com"||h.endsWith(".yandex.com")}
  fun form(values:Map<String,String>)=values.entries.joinToString("&"){URLEncoder.encode(it.key,"UTF-8")+"="+URLEncoder.encode(it.value,"UTF-8")}.toByteArray()
  fun json(url:String,j:JSONObject,headers:Map<String,String> = emptyMap(),cookies:CookieManager?=null,pin:String?=null)=JSONObject(String(request(url,j.toString().toByteArray(),headers=headers,cookies=cookies,pin=pin),Charsets.UTF_8))
 }
 
 class YandexLogin(private val c:Context){
- private val cookies=CookieManager(null,CookiePolicy.ACCEPT_ORIGINAL_SERVER);private var csrf="";private var submit=JSONObject();private var started=0L
+ private val cookies=CookieManager(null,CookiePolicy.ACCEPT_ALL);private var csrf="";private var submit=JSONObject();private var started=0L
  fun start():String{
-  val page=String(Http.request("https://passport.yandex.ru/pwl-yandex",cookies=cookies));csrf=Regex("__CSRF__ = \\\"([^\\\"]+)").find(page)?.groupValues?.get(1)?:throw java.io.IOException("Яндекс изменил страницу входа")
+  val page=String(Http.request("https://passport.yandex.ru/pwl-yandex",cookies=cookies),Charsets.UTF_8)
+  csrf=Regex("__CSRF__ = \\\"([^\\\"]+)").find(page)?.groupValues?.get(1)?:throw java.io.IOException("Яндекс изменил страницу входа")
   val headers=mapOf("X-CSRF-Token" to csrf)
   submit=Http.json("https://passport.yandex.ru/pwl-yandex/api/passport/auth/password/submit",JSONObject().put("retpath","https://passport.yandex.ru/"),headers,cookies)
-  val magic=JSONObject(String(Http.request("https://passport.yandex.ru/pwl-yandex/api/passport/auth/magic/code",Http.form(mapOf("location_id" to "0","magic_track_id" to submit.getString("track_id"),"track_id" to "")),"application/x-www-form-urlencoded",headers,cookies)))
-  started=System.currentTimeMillis();return magic.getString("link")
+  val trackId=submit.optString("track_id").ifEmpty{throw java.io.IOException("Яндекс не вернул track_id")}
+  val magic=JSONObject(String(Http.request("https://passport.yandex.ru/pwl-yandex/api/passport/auth/magic/code",Http.form(mapOf("location_id" to "0","magic_track_id" to trackId,"track_id" to "")),"application/x-www-form-urlencoded",headers,cookies),Charsets.UTF_8))
+  val link=magic.optString("link").ifEmpty{throw java.io.IOException("Яндекс не вернул ссылку входа")}
+  started=System.currentTimeMillis();return link
  }
  fun poll():Boolean{
   require(System.currentTimeMillis()-started<300000){"QR-код истёк"};val headers=mapOf("X-CSRF-Token" to csrf)
   val state=Http.json("https://passport.yandex.ru/pwl-yandex/api/passport/auth/magic/code/status",submit,headers,cookies)
   if(state.optString("state")!="otp_auth_finished")return false
-  Http.request("https://passport.yandex.ru/pwl-yandex/api/passport/sessions/get_session",Http.form(mapOf("track_id" to state.getString("trackId"))),"application/x-www-form-urlencoded",headers,cookies)
-  val all=cookies.cookieStore.cookies.filter{it.domain?.endsWith("yandex.ru")==true}.joinToString("; "){it.name+"="+it.value}
-  val xtoken=JSONObject(String(Http.request("https://mobileproxy.passport.yandex.net/1/bundle/oauth/token_by_sessionid",Http.form(mapOf("client_id" to "c0ebe342af7d48fbbbfcf2d2eedb8f9e","client_secret" to "ad0a908f0aa341a182a37ecd75bc319e")),"application/x-www-form-urlencoded",mapOf("Ya-Client-Host" to "passport.yandex.ru","Ya-Client-Cookie" to all)))).getString("access_token")
-  val credentials=Vault.load(c,"pair_draft").getJSONObject("oauth_client")
-  val token=JSONObject(String(Http.request("https://oauth.mobile.yandex.net/1/token",Http.form(mapOf("grant_type" to "x-token","access_token" to xtoken,"client_id" to credentials.getString("client_id"),"client_secret" to credentials.getString("client_secret"))),"application/x-www-form-urlencoded"))).getString("access_token")
-  val body=Http.request("https://rpc.alice.yandex.net/ats_client/register_user",byteArrayOf(),headers=mapOf("Authorization" to "OAuth $token","X-Yandex-RtLog" to java.util.UUID.randomUUID().toString().replace("-","")))
+  val trackId=state.optString("trackId").ifEmpty{state.optString("track_id").ifEmpty{submit.optString("track_id")}}
+  if(trackId.isEmpty())throw java.io.IOException("get_session: нет track_id")
+  val sessRaw=String(Http.request("https://passport.yandex.ru/pwl-yandex/api/passport/sessions/get_session",Http.form(mapOf("track_id" to trackId)),"application/x-www-form-urlencoded",headers,cookies),Charsets.UTF_8)
+  val sessJson=try{JSONObject(sessRaw)}catch(_:Exception){null}
+  if(sessJson!=null&&(sessJson.optString("status")=="error"||sessJson.has("error"))){
+   val err=sessJson.optJSONArray("errors")?.join(", ")?:sessJson.optString("error","ошибка сессии")
+   throw java.io.IOException("get_session: $err")
+  }
+  val merged=LinkedHashMap<String,String>()
+  cookies.cookieStore.cookies.forEach{hc->
+   val d=hc.domain?.lowercase()?:""
+   if((d=="yandex.ru"||d.endsWith(".yandex.ru")||d.isEmpty())&&!hc.hasExpired()&&hc.value.isNotEmpty())merged[hc.name]=hc.value
+  }
+  val all=merged.entries.joinToString("; "){"${it.key}=${it.value}"}
+  if(!merged.containsKey("Session_id"))throw java.io.IOException("get_session: Яндекс не выдал Session_id")
+  val xResp=JSONObject(String(Http.request("https://mobileproxy.passport.yandex.net/1/bundle/oauth/token_by_sessionid",Http.form(mapOf("client_id" to "c0ebe342af7d48fbbbfcf2d2eedb8f9e","client_secret" to "ad0a908f0aa341a182a37ecd75bc319e")),"application/x-www-form-urlencoded",mapOf("Ya-Client-Host" to "passport.yandex.ru","Ya-Client-Cookie" to all)),Charsets.UTF_8))
+  val xtoken=xResp.optString("access_token")
+  if(xtoken.isEmpty()){
+   val err=xResp.optJSONArray("errors")?.join(", ")?:xResp.optString("error","нет access_token")
+   throw java.io.IOException("token_by_sessionid: $err")
+  }
+  val credentials=Vault.load(c,"pair_draft").optJSONObject("oauth_client")?:throw java.io.IOException("На колонке не задан oauth_client (dashboard-setup.json)")
+  val clientId=credentials.optString("client_id");val clientSecret=credentials.optString("client_secret")
+  if(clientId.isEmpty()||clientSecret.isEmpty())throw java.io.IOException("Пустой oauth_client на колонке")
+  val tResp=JSONObject(String(Http.request("https://oauth.mobile.yandex.net/1/token",Http.form(mapOf("grant_type" to "x-token","access_token" to xtoken,"client_id" to clientId,"client_secret" to clientSecret)),"application/x-www-form-urlencoded"),Charsets.UTF_8))
+  val token=tResp.optString("access_token")
+  if(token.isEmpty()){
+   val err=tResp.optString("error_description").ifEmpty{tResp.optString("error","нет токена")}
+   throw java.io.IOException("oauth/token: $err")
+  }
+  val body=Http.request("https://rpc.alice.yandex.net/ats_client/register_user",byteArrayOf(),"application/json; charset=utf-8",headers=mapOf("Authorization" to "OAuth $token","X-Yandex-RtLog" to java.util.UUID.randomUUID().toString().replace("-","")))
   val login=atsLogin(body);Vault.save(c,JSONObject().put("token",token).put("login",login),"account");cookies.cookieStore.removeAll();return true
  }
  private fun atsLogin(data:ByteArray):String{

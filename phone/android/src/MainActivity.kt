@@ -271,7 +271,7 @@ class MainActivity:Activity(){
   val size=512;val bits=QRCodeWriter().encode(link,BarcodeFormat.QR_CODE,size,size);val pixels=IntArray(size*size){if(bits[it%size,it/size])Color.BLACK else Color.WHITE}
   val bitmap=Bitmap.createBitmap(pixels,size,size,Bitmap.Config.ARGB_8888)
   layout.addView(ImageView(this).apply{setImageBitmap(bitmap);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="QR-код для входа в Яндекс"},lp(M,dp(240)).apply{topMargin=dp(12)})
-  button(layout,"Открыть подтверждение на телефоне",true){val u=Uri.parse(link);if(u.scheme=="https"&&(u.host=="yandex.ru"||u.host?.endsWith(".yandex.ru")==true))startActivity(Intent(Intent.ACTION_VIEW,u))}
+  button(layout,"Открыть подтверждение на телефоне",true){val u=Uri.parse(link);val h=u.host?.lowercase();if(u.scheme=="https"&&(h=="yandex.ru"||h?.endsWith(".yandex.ru")==true||h=="yandex.com"||h?.endsWith(".yandex.com")==true))startActivity(Intent(Intent.ACTION_VIEW,u))}
   loginDialog=dialog().setTitle("Вход в Яндекс").setView(layout).setNegativeButton("Отмена"){_,_->cancel()}.setOnCancelListener{cancel()}.create();loginDialog?.show()
  }
  @Deprecated("Deprecated in Android")
