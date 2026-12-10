@@ -147,7 +147,9 @@ class ConnectionService : VpnService() {
    val cfg = if (profile != null) JSONObject(profile.config.toString()) else Vault.load(this)
    Vault.validate(cfg)
    val port = SettingsStore.socksPort(this)
+   val calls = SettingsStore.parallelCalls(this)
    cfg.put("listen", "127.0.0.1:$port")
+   cfg.put("calls", calls)
    cfg.put("replay_file", File(filesDir, "accepted-calls.private.json").absolutePath)
 
    val process = if (mode == SettingsStore.MODE_PROXY) {
@@ -186,7 +188,16 @@ class ConnectionService : VpnService() {
          state(readyText, true)
          resolveExitIpAsync()
         }
-        line == "CALL_RECONNECTING" || line == "CALL_CLOSED" -> {
+        line.startsWith("CALL_POOL_ACTIVE ") -> {
+         val poolState = line.removePrefix("CALL_POOL_ACTIVE ").trim()
+         if (poolState.startsWith("0/")) {
+          since = 0
+          state("Переподключение…", false, "WARN")
+         } else {
+          sendBroadcast(Intent(UPDATE).setPackage(packageName))
+         }
+        }
+        line == "CALL_RECONNECTING" || (line == "CALL_CLOSED" && calls <= 1) -> {
          since = 0
          state("Переподключение…", false, "WARN")
         }

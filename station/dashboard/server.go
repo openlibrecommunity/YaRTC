@@ -56,6 +56,7 @@ type Server struct {
 	cancel        context.CancelFunc
 	changed       chan struct{}
 	phase         string
+	activeCalls   int
 }
 
 func random(n int) string {
@@ -282,13 +283,22 @@ func (s *Server) worker(ctx context.Context) {
 						defer s.mu.Unlock()
 						switch line {
 						case "EXIT_READY":
+							s.activeCalls = 0
 							s.phase = "waiting"
 						case "OWN_PROXY_CALL_ACCEPTED":
-							s.phase = "calling"
+							if s.activeCalls == 0 {
+								s.phase = "calling"
+							}
 						case "CALL_TRANSPORT_AUTHENTICATED":
+							s.activeCalls++
 							s.phase = "connected"
 						case "CALL_CLOSED":
-							s.phase = "waiting"
+							if s.activeCalls > 0 {
+								s.activeCalls--
+							}
+							if s.activeCalls == 0 {
+								s.phase = "waiting"
+							}
 						}
 					})
 					callapp.Run(report, []string{"--role", "exit", "--config", active, "--seconds", "86400"})

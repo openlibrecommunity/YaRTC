@@ -784,10 +784,11 @@ class MainActivity : Activity() {
    SettingsStore.PER_APP_INCLUDE -> "Только ${SettingsStore.perAppPackages(this).size}"
    else -> "Все"
   }
+  val callsCount = SettingsStore.parallelCalls(this)
   val routeVal = if (SettingsStore.bypassLan(this)) {
-   "LAN, ${SettingsStore.socksPort(this)}"
+   "LAN, ${SettingsStore.socksPort(this)}, x$callsCount"
   } else {
-   SettingsStore.socksPort(this).toString()
+   "${SettingsStore.socksPort(this)}, x$callsCount"
   }
 
   settingsRow(page, 0, 2, "Приложения", perAppVal) {
@@ -1321,6 +1322,17 @@ class MainActivity : Activity() {
    col.addView(portField, lp(M, W))
 
    col.addView(
+    label("Параллельные звонки (smux v2)", 13f, Theme.muted, medium = true).apply { setPadding(dp(2), dp(14), 0, dp(6)) },
+    lp(M, W)
+   )
+   var selectedCalls = SettingsStore.parallelCalls(this).coerceIn(1, 4)
+   val callsControl = Theme.SegmentedControl(this, listOf("1", "2", "3", "4"), selectedCalls - 1) { idx ->
+    selectedCalls = idx + 1
+    true
+   }
+   col.addView(callsControl, lp(M, dp(40)))
+
+   col.addView(
     Theme.button(this, "Сохранить", Theme.accentFill, Theme.onAccentFill, 48, 12f) {
      val p = portField.text.toString().toIntOrNull()
      if (p == null || p !in 1024..65535) {
@@ -1329,6 +1341,7 @@ class MainActivity : Activity() {
      }
      SettingsStore.setBypassLan(this, lanSwitch.checked)
      SettingsStore.setSocksPort(this, p)
+     SettingsStore.setParallelCalls(this, selectedCalls)
      close()
      if (tab == 1) showTabPage(1, animateDirection = 0)
     },

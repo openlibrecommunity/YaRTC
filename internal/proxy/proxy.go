@@ -69,7 +69,7 @@ func ServeSOCKS(ctx context.Context, l net.Listener, s *smux.Session) error {
 	}
 }
 
-func handleSOCKS(ctx context.Context, c net.Conn, session *smux.Session) {
+func handleSOCKS(ctx context.Context, c net.Conn, session streamOpener) {
 	_ = c.SetDeadline(time.Now().Add(15 * time.Second))
 	var h [2]byte
 	if _, err := io.ReadFull(c, h[:]); err != nil || h[0] != 5 || h[1] == 0 {

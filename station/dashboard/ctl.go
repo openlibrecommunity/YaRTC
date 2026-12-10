@@ -64,6 +64,7 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		cfg := s.cfg
 		phase := s.phase
+		activeCalls := s.activeCalls
 		s.mu.Unlock()
 		hasPass := cfg.Outbound.Password != ""
 		cfg.Outbound.Password = ""
@@ -71,6 +72,7 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 			"label":              cfg.Label,
 			"enabled":            cfg.Enabled,
 			"phase":              phase,
+			"active_calls":       activeCalls,
 			"listen":             cfg.Listen,
 			"outbound":           cfg.Outbound,
 			"proxy_password_set": hasPass,

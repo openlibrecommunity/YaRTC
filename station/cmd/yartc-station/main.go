@@ -88,7 +88,7 @@ func runCLI(dir string, args []string) error {
 			}
 			fmt.Printf("service: running\n")
 			fmt.Printf("label: %v\n", resp["label"])
-			fmt.Printf("vpn: %v (%v)\n", boolWord(resp["enabled"]), resp["phase"])
+			fmt.Printf("vpn: %v (%v, calls: %v)\n", boolWord(resp["enabled"]), resp["phase"], resp["active_calls"])
 			if addr != "" {
 				fmt.Printf("outbound: %s %s\n", mode, addr)
 			} else {

@@ -96,7 +96,7 @@ func readUDPFrame(r io.Reader) ([]byte, error) {
 	return b, e
 }
 
-func handleUDPAssociate(ctx context.Context, c net.Conn, session *smux.Session, atyp byte) {
+func handleUDPAssociate(ctx context.Context, c net.Conn, session streamOpener, atyp byte) {
 	host, _, err := readUDPAddress(c, atyp)
 	if err != nil {
 		reply(c, 8)

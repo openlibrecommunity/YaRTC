@@ -134,10 +134,13 @@ type Client struct {
 	writeMu                    sync.Mutex
 	mu                         sync.Mutex
 	pending                    map[string]chan Message
+	dialogs                    map[string]chan Message
 	requests                   chan Message
 	done                       chan struct{}
 	once                       sync.Once
 	regSeq                     atomic.Uint32
+	regMu                      sync.Mutex
+	lastRegister               time.Time
 }
 
 func Dial(ctx context.Context, creds Credentials, roots *tls.Config) (*Client, error) {
@@ -184,7 +187,7 @@ func Dial(ctx context.Context, creds Credentials, roots *tls.Config) (*Client, e
 		}
 		return nil, errors.New("SIP TLS connection failed")
 	}
-	c := &Client{conn: conn, reader: bufio.NewReaderSize(conn, 8192), credentials: creds, local: conn.LocalAddr().String(), tag: randomID(), regID: randomID(), pending: make(map[string]chan Message), requests: make(chan Message, 32), done: make(chan struct{})}
+	c := &Client{conn: conn, reader: bufio.NewReaderSize(conn, 8192), credentials: creds, local: conn.LocalAddr().String(), tag: randomID(), regID: randomID(), pending: make(map[string]chan Message), dialogs: make(map[string]chan Message), requests: make(chan Message, 32), done: make(chan struct{})}
 	instance := randomID()
 	instance = instance[:8] + "-" + instance[8:12] + "-" + instance[12:16] + "-" + instance[16:20] + "-" + instance[20:]
 	c.contact = "<sip:" + creds.Login + "@" + c.local + ";transport=tls;ob>;reg-id=1;+sip.instance=\"<urn:uuid:" + instance + ">\""
@@ -215,6 +218,22 @@ func (c *Client) readLoop() {
 				}
 			}
 		} else {
+			if m.Method == "OPTIONS" {
+				go func(msg Message) { _ = c.Response(msg, 200, "OK", "", nil) }(m)
+				continue
+			}
+			c.mu.Lock()
+			dch := c.dialogs[m.Header("call-id")]
+			c.mu.Unlock()
+			if dch != nil {
+				select {
+				case dch <- m:
+				case <-c.done:
+					return
+				default:
+				}
+				continue
+			}
 			select {
 			case c.requests <- m:
 			case <-c.done:
@@ -300,7 +319,37 @@ func (c *Client) transact(ctx context.Context, q request, progress func(Message)
 		}
 	}
 }
-func (c *Client) from() string { return "<sip:" + c.credentials.Login + "@" + Realm + ">;tag=" + c.tag }
+func (c *Client) from() string              { return "<sip:" + c.credentials.Login + "@" + Realm + ">;tag=" + c.tag }
+func (c *Client) fromWithTag(t string) string { return "<sip:" + c.credentials.Login + "@" + Realm + ">;tag=" + t }
+
+func (c *Client) registerDialog(callID string) chan Message {
+	ch := make(chan Message, 16)
+	c.mu.Lock()
+	c.dialogs[callID] = ch
+	c.mu.Unlock()
+	return ch
+}
+
+func (c *Client) unregisterDialog(callID string) {
+	c.mu.Lock()
+	delete(c.dialogs, callID)
+	c.mu.Unlock()
+}
+
+// RefreshRegister refreshes SIP registration if at least 25s elapsed since last register.
+func (c *Client) RefreshRegister(ctx context.Context, expires int) error {
+	c.regMu.Lock()
+	defer c.regMu.Unlock()
+	if time.Since(c.lastRegister) < 25*time.Second {
+		return nil
+	}
+	if err := c.Register(ctx, expires); err != nil {
+		return err
+	}
+	c.lastRegister = time.Now()
+	return nil
+}
+
 func (c *Client) Register(ctx context.Context, expires int) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()

@@ -20,6 +20,7 @@ type Dialog struct {
 	client                           *Client
 	callID, remoteURI, from, to      string
 	localSDP                         []byte
+	inbox                            chan Message
 	seq                              atomic.Uint32
 	done                             chan struct{}
 	once                             sync.Once
@@ -91,11 +92,14 @@ func (c *Client) Invite(ctx context.Context, route Route, offer []byte) (*Dialog
 	if !loginPattern.MatchString(route.Login) || route.Domain != Realm || !safe(route.CallID) || len(route.CallID) > 128 {
 		return nil, nil, errors.New("invalid own-account call route")
 	}
-	q := request{Method: "INVITE", URI: "sip:" + route.Login + "@" + Registrar + ";transport=tls", CallID: randomID(), Seq: 1, From: c.from(), To: "<sip:" + route.Login + "@" + Realm + ">", Branch: "z9hG4bK" + randomID(), Body: offer, Extra: []string{"Supported: timer", "Allow: OPTIONS, ACK, INVITE, BYE, CANCEL, REGISTER, UPDATE", "X-Call-Id: " + route.CallID, "X-Request-Id: " + route.CallID}}
+	callID := randomID()
+	inbox := c.registerDialog(callID)
+	q := request{Method: "INVITE", URI: "sip:" + route.Login + "@" + Registrar + ";transport=tls", CallID: callID, Seq: 1, From: c.fromWithTag(randomID()), To: "<sip:" + route.Login + "@" + Realm + ">", Branch: "z9hG4bK" + randomID(), Body: offer, Extra: []string{"Supported: timer", "Allow: OPTIONS, ACK, INVITE, BYE, CANCEL, REGISTER, UPDATE", "X-Call-Id: " + route.CallID, "X-Request-Id: " + route.CallID}}
 	callctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	response, err := c.transact(callctx, q, nil)
 	if err != nil {
+		c.unregisterDialog(callID)
 		cleanup, stop := context.WithTimeout(context.Background(), 3*time.Second)
 		defer stop()
 		q.Method = "CANCEL"
@@ -118,9 +122,10 @@ func (c *Client) Invite(ctx context.Context, route Route, offer []byte) (*Dialog
 	}
 	_ = c.send(ack)
 	if response.Status != 200 {
+		c.unregisterDialog(callID)
 		return nil, nil, fmt.Errorf("own call status %d", response.Status)
 	}
-	d := &Dialog{client: c, callID: q.CallID, remoteURI: ack.URI, from: q.From, to: ack.To, localSDP: offer, done: make(chan struct{})}
+	d := &Dialog{client: c, callID: q.CallID, remoteURI: ack.URI, from: q.From, to: ack.To, localSDP: offer, inbox: inbox, done: make(chan struct{})}
 	d.seq.Store(1)
 	d.setTimer(response.Header("session-expires"), true)
 	return d, response.Body, nil
@@ -133,7 +138,7 @@ func (c *Client) Accept(invite Message, answer []byte) (*Dialog, error) {
 	}
 	to := invite.Header("to")
 	if !strings.Contains(to, ";tag=") {
-		to += ";tag=" + c.tag
+		to += ";tag=" + randomID()
 	}
 	if err := c.Response(invite, 100, "Trying", "", nil); err != nil {
 		return nil, err
@@ -142,17 +147,25 @@ func (c *Client) Accept(invite Message, answer []byte) (*Dialog, error) {
 	if !safe(remote) {
 		return nil, errors.New("incoming call Contact missing")
 	}
-	d := &Dialog{client: c, callID: invite.Header("call-id"), remoteURI: remote, from: to, to: invite.Header("from"), localSDP: answer, done: make(chan struct{})}
+	callID := invite.Header("call-id")
+	inbox := c.registerDialog(callID)
+	d := &Dialog{client: c, callID: callID, remoteURI: remote, from: to, to: invite.Header("from"), localSDP: answer, inbox: inbox, done: make(chan struct{})}
 	d.seq.Store(1)
 	d.initialRemoteCSeq = invite.Header("cseq")
 	d.setTimer(invite.Header("session-expires"), false)
 	if err := c.ResponseWithHeaders(invite, 200, "OK", to, answer, d.sessionHeaders()); err != nil {
+		c.unregisterDialog(callID)
 		return nil, err
 	}
 	return d, nil
 }
 func (d *Dialog) Done() <-chan struct{} { return d.done }
-func (d *Dialog) finish()               { d.once.Do(func() { close(d.done) }) }
+func (d *Dialog) finish() {
+	d.once.Do(func() {
+		d.client.unregisterDialog(d.callID)
+		close(d.done)
+	})
+}
 func (d *Dialog) Hangup(ctx context.Context) error {
 	defer d.finish()
 	if d.peerEnded.Load() || d.hungup.Swap(true) {
@@ -185,7 +198,7 @@ func (d *Dialog) Serve(ctx context.Context) error {
 			return errors.New("SIP connection closed")
 		case <-ticker.C:
 			if time.Now().After(nextRegister) {
-				if err := d.client.Register(ctx, 60); err != nil {
+				if err := d.client.RefreshRegister(ctx, 60); err != nil {
 					return err
 				}
 				nextRegister = time.Now().Add(30 * time.Second)
@@ -198,17 +211,7 @@ func (d *Dialog) Serve(ctx context.Context) error {
 			if d.sessionSeconds > 0 && !d.localRefresher && time.Now().After(d.expires.Add(-30*time.Second)) {
 				return errors.New("remote session refresh expired")
 			}
-		case m := <-d.client.requests:
-			if m.Method == "OPTIONS" {
-				_ = d.client.Response(m, 200, "OK", "", nil)
-				continue
-			}
-			if m.Header("call-id") != d.callID {
-				if m.Method == "INVITE" {
-					_ = d.client.Response(m, 486, "Busy Here", "", nil)
-				}
-				continue
-			}
+		case m := <-d.inbox:
 			switch m.Method {
 			case "BYE":
 				d.peerEnded.Store(true)

@@ -26,6 +26,11 @@ object SettingsStore {
   sp(c).edit().putInt("socks_port", port.coerceIn(1024, 65535)).apply()
  }
 
+ fun parallelCalls(c: Context): Int = sp(c).getInt("parallel_calls", 2).coerceIn(1, 8)
+ fun setParallelCalls(c: Context, n: Int) {
+  sp(c).edit().putInt("parallel_calls", n.coerceIn(1, 8)).apply()
+ }
+
  fun bypassLan(c: Context): Boolean = sp(c).getBoolean("bypass_lan", true)
  fun setBypassLan(c: Context, v: Boolean) { sp(c).edit().putBoolean("bypass_lan", v).apply() }
 
