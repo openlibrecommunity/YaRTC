@@ -26,6 +26,7 @@ type config struct {
 	ReplayFile string              `json:"replay_file,omitempty"`
 	Outbound   proxy.ExitConfig    `json:"outbound,omitempty"`
 	Cloud      json.RawMessage     `json:"cloud,omitempty"`
+	Speaker    string              `json:"speaker,omitempty"`
 }
 
 func Run(parent context.Context, args []string) error {

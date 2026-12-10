@@ -1115,8 +1115,40 @@ class MainActivity : Activity() {
     },
     lp(M, W).apply { topMargin = dp(10) }
    )
+   val currentSpeaker = profile.config.optString("speaker", profile.config.optJSONObject("cloud")?.optString("speaker", "") ?: "").trim()
+   col.addView(
+    Theme.button(
+     this,
+     if (currentSpeaker.isNotEmpty()) "Колонка: $currentSpeaker" else "Имя колонки для звонка",
+     Theme.cardElevated,
+     Theme.ink,
+     48,
+     12f
+    ) {
+     close()
+     showSpeakerModal(profile, currentSpeaker)
+    },
+    lp(M, W).apply { topMargin = dp(8) }
+   )
    col
   }
+ }
+
+ private fun showSpeakerModal(profile: StationProfile, current: String) {
+  val field = inputField(current, "Имя в Яндекс Доме (пусто = авто)")
+  showModal(
+   title = "Имя колонки для звонка",
+   message = "Если на аккаунте несколько колонок, укажите точное имя нужной из Яндекс Дома.",
+   customView = field,
+   positiveText = "Сохранить",
+   onPositive = { close ->
+    val name = field.text.toString().trim().take(128)
+    ProfileStore.setSpeaker(this, profile.id, name)
+    close()
+    toast(if (name.isEmpty()) "Имя колонки сброшено" else "Колонка: $name")
+    if (tab == 0) showTabPage(0, animateDirection = 0)
+   }
+  )
  }
 
  private fun showRenameModal(profile: StationProfile) {
