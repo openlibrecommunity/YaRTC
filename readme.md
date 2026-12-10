@@ -21,7 +21,7 @@ The `package` target downloads `yam-publish` from [YAM 0.2.5](https://github.com
 Generate `dashboard-setup.json` and `exit.json`:
 
 ```sh
-go run ./station/cmd/yartc-prepare -out private -cloud cloud.json
+go run ./station/cmd/yartc-prepare -out private -oauth-client oauth-client.json -cloud cloud.json
 ```
 
 Copy station/dist/YARTC-station.yampkg to the speaker, also copy exit.json and dashboard-setup.json files to the speaker.

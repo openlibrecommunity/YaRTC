@@ -139,6 +139,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if o.oauthPath == "" {
+		fmt.Println("ПРЕДУПРЕЖДЕНИЕ: -oauth-client не указан; встроенный паспортный клиент может не подходить для ATS/SIP (передайте client_id/client_secret клиента колонки).")
+	}
 
 	var cloud json.RawMessage
 	if o.cloudPath != "" {

@@ -154,6 +154,67 @@ class YandexLogin(private val c: Context) {
   // default mobile passport client used when signing in directly without yartc:// pair_draft
   private const val DEFAULT_CLIENT_ID = "c0ebe342af7d48fbbbfcf2d2eedb8f9e"
   private const val DEFAULT_CLIENT_SECRET = "ad0a908f0aa341a182a37ecd75bc319e"
+
+  fun exchangeAppToken(xtoken: String, clientId: String, clientSecret: String): String {
+   val tResp = JSONObject(
+    String(
+     Http.request(
+      "https://oauth.mobile.yandex.net/1/token",
+      Http.form(mapOf("grant_type" to "x-token", "access_token" to xtoken, "client_id" to clientId, "client_secret" to clientSecret)),
+      "application/x-www-form-urlencoded"
+     ),
+     Charsets.UTF_8
+    )
+   )
+   val token = tResp.optString("access_token")
+   if (token.isEmpty()) {
+    val err = tResp.optString("error_description").ifEmpty { tResp.optString("error", "нет токена") }
+    throw java.io.IOException("oauth/token: $err")
+   }
+   return token
+  }
+
+  fun registerAts(token: String): String {
+   val body = Http.request(
+    "https://rpc.alice.yandex.net/ats_client/register_user",
+    byteArrayOf(),
+    "application/json; charset=utf-8",
+    headers = mapOf("Authorization" to "OAuth $token", "X-Yandex-RtLog" to java.util.UUID.randomUUID().toString().replace("-", ""))
+   )
+   return parseAtsLogin(body)
+  }
+
+  fun parseAtsLogin(data: ByteArray): String {
+   var i = 0
+   fun number(): Long {
+    var v = 0L
+    var shift = 0
+    while (i < data.size && shift < 64) {
+     val b = data[i++].toInt() and 255
+     v = v or ((b and 127).toLong() shl shift)
+     if (b and 128 == 0) return v
+     shift += 7
+    }
+    error("Invalid ATS")
+   }
+   while (i < data.size) {
+    val tag = number()
+    val field = tag.toInt() ushr 3
+    when (tag.toInt() and 7) {
+     0 -> number()
+     1 -> i += 8
+     5 -> i += 4
+     2 -> {
+      val size = number().toInt()
+      require(size >= 0 && i + size <= data.size)
+      if (field == 1) return String(data, i, size, Charsets.UTF_8)
+      i += size
+     }
+     else -> error("Invalid ATS")
+    }
+   }
+   error("No ATS login")
+  }
  }
 
  fun start(): String {
@@ -239,30 +300,15 @@ class YandexLogin(private val c: Context) {
   val clientId = draftClient?.optString("client_id")?.ifEmpty { DEFAULT_CLIENT_ID } ?: DEFAULT_CLIENT_ID
   val clientSecret = draftClient?.optString("client_secret")?.ifEmpty { DEFAULT_CLIENT_SECRET } ?: DEFAULT_CLIENT_SECRET
 
-  val tResp = JSONObject(
-   String(
-    Http.request(
-     "https://oauth.mobile.yandex.net/1/token",
-     Http.form(mapOf("grant_type" to "x-token", "access_token" to xtoken, "client_id" to clientId, "client_secret" to clientSecret)),
-     "application/x-www-form-urlencoded"
-    ),
-    Charsets.UTF_8
-   )
-  )
-  val token = tResp.optString("access_token").ifEmpty { xtoken }
-  if (token.isEmpty()) {
-   val err = tResp.optString("error_description").ifEmpty { tResp.optString("error", "нет токена") }
-   throw java.io.IOException("oauth/token: $err")
+  val token = try {
+   exchangeAppToken(xtoken, clientId, clientSecret)
+  } catch (e: Exception) {
+   if (draftClient != null) throw e
+   xtoken
   }
 
   val login = try {
-   val body = Http.request(
-    "https://rpc.alice.yandex.net/ats_client/register_user",
-    byteArrayOf(),
-    "application/json; charset=utf-8",
-    headers = mapOf("Authorization" to "OAuth $token", "X-Yandex-RtLog" to java.util.UUID.randomUUID().toString().replace("-", ""))
-   )
-   atsLogin(body)
+   registerAts(token)
   } catch (_: Exception) {
    ""
   }
@@ -296,6 +342,7 @@ class YandexLogin(private val c: Context) {
   val account = JSONObject()
    .put("token", token)
    .put("xtoken", xtoken)
+   .put("oauth_client_id", clientId)
    .put("login", login.ifBlank { displayName })
    .put("display_name", displayName.ifBlank { "Аккаунт" })
    .put("has_plus", hasPlus)
@@ -321,37 +368,7 @@ class YandexLogin(private val c: Context) {
   }
  }
 
- private fun atsLogin(data: ByteArray): String {
-  var i = 0
-  fun number(): Long {
-   var v = 0L
-   var shift = 0
-   while (i < data.size && shift < 64) {
-    val b = data[i++].toInt() and 255
-    v = v or ((b and 127).toLong() shl shift)
-    if (b and 128 == 0) return v
-    shift += 7
-   }
-   error("Invalid ATS")
-  }
-  while (i < data.size) {
-   val tag = number()
-   val field = tag.toInt() ushr 3
-   when (tag.toInt() and 7) {
-    0 -> number()
-    1 -> i += 8
-    5 -> i += 4
-    2 -> {
-     val size = number().toInt()
-     require(size >= 0 && i + size <= data.size)
-     if (field == 1) return String(data, i, size, Charsets.UTF_8)
-     i += size
-    }
-    else -> error("Invalid ATS")
-   }
-  }
-  error("No ATS login")
- }
+ private fun atsLogin(data: ByteArray): String = parseAtsLogin(data)
 }
 
 object Pairing {
@@ -371,16 +388,42 @@ object Pairing {
  fun finish(c: Context): String {
   val draft = Vault.load(c, "pair_draft")
   val account = Vault.load(c, "account")
+  var token = account.optString("token")
+  var login = account.optString("login")
+  val xtoken = account.optString("xtoken")
+  val oauthClient = draft.optJSONObject("oauth_client")
+  val clientId = oauthClient?.optString("client_id").orEmpty()
+  val clientSecret = oauthClient?.optString("client_secret").orEmpty()
+  // re-exchange saved x-token with station's oauth_client so ATS/SIP get the right app scopes
+  if (clientId.isNotEmpty() && clientSecret.isNotEmpty() && xtoken.isNotEmpty() &&
+   (account.optString("oauth_client_id") != clientId || token.isEmpty())
+  ) {
+   token = YandexLogin.exchangeAppToken(xtoken, clientId, clientSecret)
+   login = YandexLogin.registerAts(token)
+   account.put("token", token).put("login", login).put("oauth_client_id", clientId)
+   Vault.save(c, account, "account")
+   CloudSdk.prepareOnLogin(c, token, login)
+  } else if (token.isNotEmpty()) {
+   try {
+    val ats = YandexLogin.registerAts(token)
+    if (ats.isNotEmpty() && ats != login) {
+     login = ats
+     account.put("login", login)
+     Vault.save(c, account, "account")
+    }
+   } catch (_: Exception) {
+   }
+  }
   val profile = Http.json(
    draft.getString("url") + "/api/claim",
-   JSONObject().put("code", draft.getString("code")).put("token", account.getString("token")),
+   JSONObject().put("code", draft.getString("code")).put("token", token),
    pin = draft.getString("pin")
   )
   profile.put(
    "sip",
    JSONObject()
-    .put("login", account.getString("login"))
-    .put("token", account.getString("token"))
+    .put("login", login)
+    .put("token", token)
     .put("terminal_id", java.util.UUID.randomUUID().toString().replace("-", ""))
   )
   profile.put("station_url", draft.getString("url"))
