@@ -32,7 +32,7 @@ func Package() error {
 	if err != nil {
 		return err
 	}
-	out := filepath.Join("dist", "YARTC-station-bergamot.yampkg")
+	out := filepath.Join("dist", "YARTC-station.yampkg")
 	if err := sh.RunV(publisher, "pack", "--source", "yam", "--platform", "bergamot",
 		"--profiles", filepath.Join("yam", "platforms"), "--output", out); err != nil {
 		return err
