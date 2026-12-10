@@ -21,6 +21,23 @@ type CloudConfig struct {
 	Headers map[string]string `json:"headers"`
 	Sync    []byte            `json:"sync"`
 	Request []byte            `json:"request"`
+	Speaker string            `json:"speaker,omitempty"`
+}
+
+func callPhrase(speaker string) string {
+	s := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return -1
+		}
+		return r
+	}, speaker))
+	if r := []rune(s); len(r) > 128 {
+		s = string(r[:128])
+	}
+	if s == "" {
+		return "Позвони на мою колонку"
+	}
+	return "Позвони на колонку " + s
 }
 
 func uuid() string {
@@ -144,7 +161,7 @@ func prepareProfiles(cfg CloudConfig, token, requestID, syncID, textID string) (
 	if e != nil {
 		return nil, nil, e
 	}
-	event := append(protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 2), fieldBytes(5, []byte("Позвони на мою колонку"))...)
+	event := append(protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 2), fieldBytes(5, []byte(callPhrase(cfg.Speaker)))...)
 	request, e = patch(request, []protowire.Number{1, 2, 3}, func(b []byte) ([]byte, error) { return rewrite(b, 1, event) })
 	if e != nil {
 		return nil, nil, e
@@ -251,6 +268,9 @@ func CreateOwnCall(ctx context.Context, cfg CloudConfig, token, login, requestID
 			}
 			return route, nil
 		}
+	}
+	if strings.TrimSpace(cfg.Speaker) == "" {
+		return zero, errors.New("cloud response limit exceeded (specify speaker name if account has multiple speakers)")
 	}
 	return zero, errors.New("cloud response limit exceeded")
 }

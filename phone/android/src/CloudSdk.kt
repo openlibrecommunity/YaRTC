@@ -257,10 +257,15 @@ object CloudSdk {
     }
    }
   }
-  return JSONObject()
+  val out = JSONObject()
    .put("headers", headers)
    .put("sync", Base64.encodeToString(sync, Base64.NO_WRAP))
    .put("request", Base64.encodeToString(req, Base64.NO_WRAP))
+  val speaker = src.optString("speaker", "").trim()
+  if (speaker.isNotEmpty()) {
+   out.put("speaker", speaker.take(128))
+  }
+  return out
  }
 
  private fun stripAapi(raw: ByteArray): ByteArray {

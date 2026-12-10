@@ -228,6 +228,27 @@ object ProfileStore {
   writeRaw(c, root)
  }
 
+ fun setSpeaker(c: Context, id: String, speaker: String) {
+  val clean = speaker.trim().take(128)
+  val root = readRaw(c)
+  val arr = root.optJSONArray("items") ?: return
+  for (i in 0 until arr.length()) {
+   val item = arr.optJSONObject(i) ?: continue
+   if (item.optString("id") == id) {
+    val cfg = item.optJSONObject("config") ?: continue
+    if (clean.isEmpty()) {
+     cfg.remove("speaker")
+     cfg.optJSONObject("cloud")?.remove("speaker")
+    } else {
+     cfg.put("speaker", clean)
+     cfg.optJSONObject("cloud")?.put("speaker", clean)
+    }
+    break
+   }
+  }
+  writeRaw(c, root)
+ }
+
  fun updateExitIp(c: Context, id: String, ip: String) {
   val root = readRaw(c)
   val arr = root.optJSONArray("items") ?: return

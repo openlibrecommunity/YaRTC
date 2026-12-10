@@ -20,6 +20,7 @@ type CloudConfig struct {
 	Headers map[string]string `json:"headers"`
 	Sync    []byte            `json:"sync"`
 	Request []byte            `json:"request"`
+	Speaker string            `json:"speaker,omitempty"`
 }
 
 var headerLineRe = regexp.MustCompile(`(?im)^(X-UPRX-[A-Za-z0-9-]+|Accept)\s*:\s*([^\r\n]+)\r?$`)
@@ -46,6 +47,7 @@ func Normalize(cfg CloudConfig) CloudConfig {
 		Headers: make(map[string]string),
 		Sync:    append([]byte(nil), cfg.Sync...),
 		Request: append([]byte(nil), cfg.Request...),
+		Speaker: strings.TrimSpace(cfg.Speaker),
 	}
 	for k, v := range cfg.Headers {
 		if (strings.HasPrefix(strings.ToUpper(k), "X-UPRX-") || strings.EqualFold(k, "Accept")) &&
