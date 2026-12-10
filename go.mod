@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/coder/websocket v1.8.15
 	github.com/magefile/mage v1.17.2
+	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/pion/rtp v1.10.2
 	github.com/pion/srtp/v3 v3.0.11
 	github.com/wlynxg/anet v0.0.5
@@ -13,7 +14,8 @@ require (
 	github.com/xtaci/smux v1.5.57
 	golang.org/x/crypto v0.58.0
 	golang.org/x/net v0.61.0
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -45,6 +47,7 @@ require (
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446 // indirect
 	gvisor.dev/gvisor v0.0.0-20260701204157-69c2d17aea96 // indirect
+	rsc.io/qr v0.2.0 // indirect
 )
 
 tool github.com/magefile/mage
