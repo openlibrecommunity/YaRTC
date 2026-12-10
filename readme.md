@@ -48,12 +48,27 @@ go run ./phone/cmd/yartc-cloud pull --out cloud.json
 go run ./phone/cmd/yartc-cloud push cloud.json
 ```
 
+## verified on
+
+- bergamot (mini 3)
+
 ## usage
 
-Open `https://<station-ip>:8789/`
-Password is in `/data/yam/var/local.yartc-station/admin-password.txt`
+Manage the station directly via CLI on the speaker:
 
-Enable VPN calls in settings and pick direct, SOCKS5 or HTTP CONNECT. Scan the QR code or paste the link into YARTC. Sign in with the speaker owner's Yandex account. finish pairing and start the VPN. If the QR expires, generate a new one. Turn off VPN calls in the panel to restore ordinary calls to the speaker.
+```sh
+/data/yam/bin/yartc-station status
+/data/yam/bin/yartc-station vpn on
+/data/yam/bin/yartc-station vpn off
+/data/yam/bin/yartc-station outbound direct
+/data/yam/bin/yartc-station outbound socks5 <host:port> [user] [password]
+/data/yam/bin/yartc-station outbound http <host:port> [user] [password]
+/data/yam/bin/yartc-station label "Mini 3"
+/data/yam/bin/yartc-station pair [station-ip:8789]
+/data/yam/bin/yartc-station cloud /path/to/cloud.json
+/data/yam/bin/yartc-station password <new-password>
+/data/yam/bin/yartc-station logs
+```
 
 ## license
 

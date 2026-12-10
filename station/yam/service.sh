@@ -9,6 +9,7 @@ CHILD=$DATA/child.pid
 export GOMEMLIMIT=32MiB GOGC=70
 owned_manager(){ [ -r "$MANAGER" ] || return 1; p=$(cat "$MANAGER"); [ -r "/proc/$p/cmdline" ] && tr '\000' ' ' <"/proc/$p/cmdline" | grep -Fq "$SELF run"; }
 owned_child(){ [ -r "$CHILD" ] || return 1; c=$(cat "$CHILD"); [ -r "/proc/$c/exe" ] && [ "$(readlink "/proc/$c/exe")" = "$(readlink -f "$BIN")" ]; }
+fix_owner(){ [ "$(id -u)" != 0 ] || chown -R 20070:20070 "$DATA" 2>/dev/null || true; }
 case "${1:-status}" in
 setup)
  [ "$(id -u)" = 0 ] || { echo 'Root required'; exit 1; }
@@ -16,8 +17,8 @@ setup)
  mkdir -p "$DATA";chmod 700 "$DATA"
  "$BIN" --data "$DATA" --setup "$2"
  cp "$3" "$DATA/exit.json";chmod 600 "$DATA/exit.json"
- chown -R 20070:20070 "$DATA"
- echo 'Setup complete. Initial panel password is in admin-password.txt.'
+ fix_owner
+ echo 'Setup complete. Initial API password is in admin-password.txt.'
  ;;
 enable)
  [ -s "$DATA/dashboard.json" ] || { echo 'Run setup first'; exit 1; }
@@ -35,15 +36,41 @@ disable) rm -f "$DATA/autostart";"$ROOT/bin/yartc-station" stop;;
 start)
  if owned_manager;then echo 'Station service already running';exit 0;fi
  nohup /bin/sh "$SELF" run >"$DATA/manager.log" 2>&1 </dev/null &
- echo 'Station service starting; HTTPS dashboard port 8789'
+ echo 'Station service starting; HTTPS API port 8789'
  ;;
 stop)
  if owned_manager;then kill -TERM "$p";n=0;while owned_manager && [ "$n" -lt 15 ];do sleep 1;n=$((n+1));done;fi
  echo 'Station service stopped'
  ;;
-status) if owned_manager;then echo 'Station service running';else echo 'Station service stopped';fi;;
+restart)
+ "$ROOT/bin/yartc-station" stop
+ "$ROOT/bin/yartc-station" start
+ ;;
+status)
+ if [ -s "$DATA/dashboard.json" ];then
+  "$BIN" --data "$DATA" ctl status
+ elif owned_manager;then
+  echo 'service: running'
+ else
+  echo 'service: stopped'
+ fi
+ ;;
+vpn|outbound|label|pair|cloud|password)
+ "$BIN" --data "$DATA" ctl "$@"
+ fix_owner
+ ;;
+renew-cert)
+ if owned_manager;then echo 'Stop service before renewing certificate'; exit 1; fi
+ "$BIN" --data "$DATA" --renew-cert
+ fix_owner
+ echo 'Certificate renewed'
+ ;;
+logs)
+ [ -r "$DATA/service.log" ] || { echo 'No logs yet'; exit 0; }
+ tail -n "${2:-50}" "$DATA/service.log"
+ ;;
 info)
- echo 'HTTPS dashboard: https://<station-address>:8789/'
+ echo 'HTTPS API: https://<station-address>:8789/api/*'
  echo "Initial password: $DATA/admin-password.txt"
  ;;
 run)
@@ -65,5 +92,5 @@ run)
   rule -D 2>/dev/null||true;sleep 3
  done
  ;;
-*) echo 'Usage: yartc-station setup|enable|disable|start|stop|status|info';exit 2;;
+*) echo 'Usage: yartc-station setup|enable|disable|start|stop|restart|status|vpn|outbound|label|pair|cloud|password|renew-cert|logs|info';exit 2;;
 esac

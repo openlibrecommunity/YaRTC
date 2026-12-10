@@ -76,6 +76,48 @@ func atomicJSON(path string, v any) error {
 	}
 	return os.Rename(tmp, path)
 }
+func hashPassword(password, salt string) string {
+	return base64.StdEncoding.EncodeToString(pbkdf2.Key([]byte(password), []byte(salt), 200000, 32, sha256.New))
+}
+
+func (s *Server) saveCloud(cloud json.RawMessage) error {
+	s.mu.Lock()
+	old := s.cfg
+	var profile map[string]any
+	if len(s.cfg.PhoneProfile) > 0 {
+		_ = json.Unmarshal(s.cfg.PhoneProfile, &profile)
+	}
+	if profile == nil {
+		profile = make(map[string]any)
+	}
+	profile["cloud"] = cloud
+	raw, err := json.Marshal(profile)
+	if err == nil {
+		s.cfg.PhoneProfile = raw
+		err = atomicJSON(filepath.Join(s.dir, "dashboard.json"), s.cfg)
+		if err != nil {
+			s.cfg = old
+		}
+	}
+	s.mu.Unlock()
+	return err
+}
+
+func (s *Server) setPassword(password string) error {
+	s.loginLock.Lock()
+	defer s.loginLock.Unlock()
+	s.mu.Lock()
+	s.cfg.Salt = random(24)
+	s.cfg.PasswordHash = hashPassword(password, s.cfg.Salt)
+	err := atomicJSON(filepath.Join(s.dir, "dashboard.json"), s.cfg)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(s.dir, "admin-password.txt"))
+	return nil
+}
+
 func Setup(dir string, c Config) (string, error) {
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return "", e
@@ -152,6 +194,7 @@ func mustRead(path string) []byte       { b, _ := os.ReadFile(path); return b }
 func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.handle) }
 func (s *Server) Serve(ctx context.Context) error {
 	go s.worker(ctx)
+	go func() { _ = s.serveControl(ctx) }()
 	s.notify()
 	s.mu.Lock()
 	listen := s.cfg.Listen
@@ -387,18 +430,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			s.json(w, 400, map[string]string{"error": "Нужно от 12 до 128 символов"})
 			return
 		}
-		s.loginLock.Lock()
-		defer s.loginLock.Unlock()
-		s.mu.Lock()
-		s.cfg.Salt = random(24)
-		s.cfg.PasswordHash = base64.StdEncoding.EncodeToString(pbkdf2.Key([]byte(v.Password), []byte(s.cfg.Salt), 200000, 32, sha256.New))
-		e := atomicJSON(filepath.Join(s.dir, "dashboard.json"), s.cfg)
-		s.mu.Unlock()
-		if e != nil {
+		if err := s.setPassword(v.Password); err != nil {
 			s.json(w, 500, map[string]string{"error": "Ошибка сохранения"})
 			return
 		}
-		os.Remove(filepath.Join(s.dir, "admin-password.txt"))
 		s.json(w, 200, map[string]bool{"ok": true})
 		return
 	case "/api/cloud":
@@ -412,26 +447,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			s.json(w, 400, map[string]string{"error": "Некорректный cloud.json"})
 			return
 		}
-		s.mu.Lock()
-		old := s.cfg
-		var profile map[string]any
-		if len(s.cfg.PhoneProfile) > 0 {
-			_ = json.Unmarshal(s.cfg.PhoneProfile, &profile)
-		}
-		if profile == nil {
-			profile = make(map[string]any)
-		}
-		profile["cloud"] = req.Cloud
-		raw, err := json.Marshal(profile)
-		if err == nil {
-			s.cfg.PhoneProfile = raw
-			err = atomicJSON(filepath.Join(s.dir, "dashboard.json"), s.cfg)
-			if err != nil {
-				s.cfg = old
-			}
-		}
-		s.mu.Unlock()
-		if err != nil {
+		if err := s.saveCloud(req.Cloud); err != nil {
 			s.json(w, 500, map[string]string{"error": "Не удалось сохранить cloud.json"})
 			return
 		}
