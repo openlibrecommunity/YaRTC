@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/xjasonlyu/tun2socks/v2/engine"
 	"golang.org/x/sys/unix"
@@ -60,7 +61,14 @@ func runVPN(ctx context.Context, name string, args []string) error {
 		return fmt.Errorf("TUN descriptor unavailable")
 	}
 	defer unix.Close(fd)
-	engine.Insert(&engine.Key{Device: "fd://" + strconv.Itoa(fd), Proxy: "socks5://127.0.0.1:1088", MTU: 1400, LogLevel: "silent", UDPTimeout: 45 * time.Second})
+	listenAddr := "127.0.0.1:1088"
+	var cfgMeta struct {
+		Listen string `json:"listen"`
+	}
+	if json.Unmarshal(b, &cfgMeta) == nil && cfgMeta.Listen != "" {
+		listenAddr = cfgMeta.Listen
+	}
+	engine.Insert(&engine.Key{Device: "fd://" + strconv.Itoa(fd), Proxy: "socks5://" + listenAddr, MTU: 1400, LogLevel: "silent", UDPTimeout: 45 * time.Second})
 	engine.Start()
 	defer engine.Stop()
 	fmt.Println("VPN_TUN_READY")

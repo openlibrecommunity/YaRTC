@@ -16,7 +16,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"golang.org/x/crypto/pbkdf2"
-	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -295,28 +294,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
 	switch r.URL.Path {
-	case "/":
-		if r.Method != "GET" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, page)
-		return
-	case "/app.js":
-		w.Header().Set("Content-Type", "application/javascript")
-		io.WriteString(w, script)
-		return
-	case "/style.css":
-		w.Header().Set("Content-Type", "text/css")
-		io.WriteString(w, style)
-		return
-	case "/qr.js":
-		w.Header().Set("Content-Type", "application/javascript")
-		w.Write(qrJS)
-		return
 	case "/api/login":
 		s.login(w, r)
 		return
@@ -421,6 +399,42 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		os.Remove(filepath.Join(s.dir, "admin-password.txt"))
+		s.json(w, 200, map[string]bool{"ok": true})
+		return
+	case "/api/cloud":
+		if r.Method != "POST" {
+			break
+		}
+		var req struct {
+			Cloud json.RawMessage `json:"cloud"`
+		}
+		if !s.body(w, r, &req) || len(req.Cloud) == 0 {
+			s.json(w, 400, map[string]string{"error": "Некорректный cloud.json"})
+			return
+		}
+		s.mu.Lock()
+		old := s.cfg
+		var profile map[string]any
+		if len(s.cfg.PhoneProfile) > 0 {
+			_ = json.Unmarshal(s.cfg.PhoneProfile, &profile)
+		}
+		if profile == nil {
+			profile = make(map[string]any)
+		}
+		profile["cloud"] = req.Cloud
+		raw, err := json.Marshal(profile)
+		if err == nil {
+			s.cfg.PhoneProfile = raw
+			err = atomicJSON(filepath.Join(s.dir, "dashboard.json"), s.cfg)
+			if err != nil {
+				s.cfg = old
+			}
+		}
+		s.mu.Unlock()
+		if err != nil {
+			s.json(w, 500, map[string]string{"error": "Не удалось сохранить cloud.json"})
+			return
+		}
 		s.json(w, 200, map[string]bool{"ok": true})
 		return
 	case "/api/logout":

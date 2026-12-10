@@ -46,6 +46,7 @@ object CloudSdk {
  fun importCloud(c: Context, raw: ByteArray): JSONObject {
   val cloud = parse(raw)
   Vault.save(c, cloud, "cloud")
+  ProfileStore.updateCloudForAll(c, cloud)
   if (Vault.exists(c, "session")) {
    val session = Vault.load(c, "session")
    session.put("cloud", cloud)
@@ -54,6 +55,30 @@ object CloudSdk {
   }
   writeExport(c, cloud)
   return cloud
+ }
+
+ fun prepareOnLogin(c: Context, token: String, login: String): File {
+  try {
+   return exportForAdb(c)
+  } catch (_: Exception) {
+  }
+  val headers = JSONObject()
+   .put("X-UPRX-OAUTH-TOKEN", token)
+   .put("X-UPRX-UID", login)
+  val stub = JSONObject()
+   .put("headers", headers)
+   .put("sync", "")
+   .put("request", "")
+  return writeExport(c, stub)
+ }
+
+ fun hasValidCloud(c: Context): Boolean {
+  return try {
+   extractFromDevice(c)
+   true
+  } catch (_: Exception) {
+   false
+  }
  }
 
  fun exportForAdb(c: Context, cloud: JSONObject? = null): File {

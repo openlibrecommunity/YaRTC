@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+  <!-- outer left & right bars (duotone soft silver) -->
+  <path
+      android:fillColor="#8E8E93"
+      android:pathData="M34,47A2.6,2.6 0 0,1 39.2,47L39.2,61A2.6,2.6 0 0,1 34,61Z" />
+  <path
+      android:fillColor="#8E8E93"
+      android:pathData="M68.8,47A2.6,2.6 0 0,1 74,47L74,61A2.6,2.6 0 0,1 68.8,61Z" />
+  <!-- inner left & right bars (designer mint-emerald accent) -->
+  <path
+      android:fillColor="#4ADE80"
+      android:pathData="M42.7,39.5A2.6,2.6 0 0,1 47.9,39.5L47.9,68.5A2.6,2.6 0 0,1 42.7,68.5Z" />
+  <path
+      android:fillColor="#38BDF8"
+      android:pathData="M60.1,39.5A2.6,2.6 0 0,1 65.3,39.5L65.3,68.5A2.6,2.6 0 0,1 60.1,68.5Z" />
+  <!-- center tall bar (crisp white) -->
+  <path
+      android:fillColor="#F5F5F7"
+      android:pathData="M51.4,33A2.6,2.6 0 0,1 56.6,33L56.6,75A2.6,2.6 0 0,1 51.4,75Z" />
+</vector>
