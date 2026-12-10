@@ -74,7 +74,7 @@ func (d *Dialog) refreshSession(ctx context.Context) error {
 		return errors.New("session refresh failed")
 	}
 	if m.Status != 200 {
-		return fmt.Errorf("session refresh status %d", m.Status)
+		return fmt.Errorf("session refresh status %s", m.StatusDetail())
 	}
 	d.setTimer(m.Header("session-expires"), true)
 	return nil
@@ -123,7 +123,7 @@ func (c *Client) Invite(ctx context.Context, route Route, offer []byte) (*Dialog
 	_ = c.send(ack)
 	if response.Status != 200 {
 		c.unregisterDialog(callID)
-		return nil, nil, fmt.Errorf("own call status %d", response.Status)
+		return nil, nil, fmt.Errorf("own call status %s (from=%s to=%s)", response.StatusDetail(), c.credentials.Login, route.Login)
 	}
 	d := &Dialog{client: c, callID: q.CallID, remoteURI: ack.URI, from: q.From, to: ack.To, localSDP: offer, inbox: inbox, done: make(chan struct{})}
 	d.seq.Store(1)

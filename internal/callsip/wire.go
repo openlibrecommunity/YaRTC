@@ -35,9 +35,50 @@ type Credentials struct {
 }
 type Message struct {
 	Status      int
+	Phrase      string
 	Method, URI string
 	Headers     map[string][]string
 	Body        []byte
+}
+
+func sanitizeSIPText(s string, limit int) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(s) {
+		if r == '\r' || r == '\n' || r == '\t' {
+			b.WriteByte(' ')
+		} else if r >= 32 && r != 127 {
+			b.WriteRune(r)
+		}
+		if b.Len() >= limit {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// StatusDetail returns status code, reason phrase, and diagnostic SIP headers.
+func (m Message) StatusDetail() string {
+	var parts []string
+	head := strconv.Itoa(m.Status)
+	if p := sanitizeSIPText(m.Phrase, 120); p != "" {
+		head += " " + p
+	}
+	for _, k := range []string{"reason", "warning", "x-error", "x-reason", "x-yandex-error", "x-call-error", "x-ya-call-error", "error-info", "retry-after", "server"} {
+		for _, v := range m.Headers[k] {
+			if clean := sanitizeSIPText(v, 160); clean != "" {
+				parts = append(parts, k+"="+clean)
+			}
+		}
+	}
+	if m.Status >= 400 && len(m.Body) > 0 {
+		if body := sanitizeSIPText(string(m.Body), 160); body != "" {
+			parts = append(parts, "body="+body)
+		}
+	}
+	if len(parts) == 0 {
+		return head
+	}
+	return head + " [" + strings.Join(parts, "; ") + "]"
 }
 
 func (m Message) Header(name string) string {
@@ -79,6 +120,7 @@ func readMessage(r *bufio.Reader) (Message, error) {
 		if m.Status < 100 || m.Status > 699 {
 			return m, errors.New("invalid SIP status")
 		}
+		m.Phrase = strings.TrimSpace(strings.Join(f[2:], " "))
 	} else {
 		if f[2] != "SIP/2.0" {
 			return m, errors.New("invalid SIP version")
@@ -362,7 +404,7 @@ func (c *Client) Register(ctx context.Context, expires int) error {
 		return errors.New("SIP registration exchange failed")
 	}
 	if m.Status != 200 {
-		return fmt.Errorf("SIP registration status %d", m.Status)
+		return fmt.Errorf("SIP registration status %s", m.StatusDetail())
 	}
 	return nil
 }
