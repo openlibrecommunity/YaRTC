@@ -123,6 +123,29 @@ func patch(b []byte, path []protowire.Number, fn func([]byte) ([]byte, error)) (
 	}
 	return rewrite(b, path[0], child)
 }
+func patchOptional(b []byte, path []protowire.Number, fn func([]byte) ([]byte, error)) ([]byte, error) {
+	if len(path) == 0 {
+		return fn(b)
+	}
+	v, e := wireValues(b, path[0])
+	if e != nil || len(v) != 1 {
+		return b, nil
+	}
+	child, e := patchOptional(v[0], path[1:], fn)
+	if e != nil {
+		return nil, e
+	}
+	return rewrite(b, path[0], child)
+}
+func rewriteAuthBlock(token string) func([]byte) ([]byte, error) {
+	return func(b []byte) ([]byte, error) {
+		b, e := rewrite(b, 1, []byte(token))
+		if e != nil {
+			return nil, e
+		}
+		return rewrite(b, 2, nil)
+	}
+}
 func prepareProfiles(cfg CloudConfig, token, requestID, syncID, textID string) ([]byte, []byte, error) {
 	sync := bytes.TrimPrefix(cfg.Sync, []byte("AAPI"))
 	request := bytes.TrimPrefix(cfg.Request, []byte("AAPI"))
@@ -143,7 +166,13 @@ func prepareProfiles(cfg CloudConfig, token, requestID, syncID, textID string) (
 	if e != nil {
 		return nil, nil, e
 	}
-	sync, e = patch(sync, []protowire.Number{1, 5}, func(b []byte) ([]byte, error) { return rewrite(b, 1, []byte(token)) })
+	sync, e = patch(sync, []protowire.Number{1, 5}, func(b []byte) ([]byte, error) {
+		b, e := rewrite(b, 1, []byte(token))
+		if e != nil {
+			return nil, e
+		}
+		return patchOptional(b, []protowire.Number{8}, rewriteAuthBlock(token))
+	})
 	if e != nil {
 		return nil, nil, e
 	}
@@ -162,7 +191,21 @@ func prepareProfiles(cfg CloudConfig, token, requestID, syncID, textID string) (
 		return nil, nil, e
 	}
 	event := append(protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 2), fieldBytes(5, []byte(callPhrase(cfg.Speaker)))...)
-	request, e = patch(request, []protowire.Number{1, 2, 3}, func(b []byte) ([]byte, error) { return rewrite(b, 1, event) })
+	request, e = patch(request, []protowire.Number{1, 2, 3}, func(b []byte) ([]byte, error) {
+		b, e := rewrite(b, 1, event)
+		if e != nil {
+			return nil, e
+		}
+		return patchOptional(b, []protowire.Number{5}, func(opts []byte) ([]byte, error) {
+			if v, err := wireValues(opts, 1); err == nil && len(v) == 1 {
+				opts, err = rewrite(opts, 1, []byte(token))
+				if err != nil {
+					return nil, err
+				}
+			}
+			return patchOptional(opts, []protowire.Number{28}, rewriteAuthBlock(token))
+		})
+	})
 	if e != nil {
 		return nil, nil, e
 	}
@@ -191,6 +234,7 @@ func CreateOwnCall(ctx context.Context, cfg CloudConfig, token, login, requestID
 			headers.Set(k, v)
 		}
 	}
+	headers.Del("X-UPRX-AUTH-TOKEN")
 	headers.Set("X-UPRX-OAUTH-TOKEN", token)
 	headers.Set("X-UPRX-UID", login)
 	headers.Set("X-UPRX-SSID", uuid())
