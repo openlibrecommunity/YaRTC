@@ -6,13 +6,11 @@ VPN over a Yandex Station.
 
 <a href="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru-h&notitle"><img src="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru-h&notitle" alt="repository views"></a>
 
-`go` `kotlin` `android` `bergamot`
+`go` `kotlin` `android`
 
 </div>
 
 ## install
-
-### station mini 3
 
 ```sh
 go tool mage -d station package
