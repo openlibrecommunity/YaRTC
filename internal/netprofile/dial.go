@@ -23,7 +23,8 @@ func DialContext(ctx context.Context, network, address string) (net.Conn, error)
 	host, port, err := net.SplitHostPort(address)
 	if err == nil && (host == "alicesbc.tel.yandex.net" || host == "uniproxy.alice.yandex.net") {
 		for _, ip := range addresses[host] {
-			if net.ParseIP(ip) == nil {
+			parsed := net.ParseIP(ip)
+			if parsed == nil || (network == "tcp4" && parsed.To4() == nil) {
 				continue
 			}
 			attempt, cancel := context.WithTimeout(ctx, 4*time.Second)

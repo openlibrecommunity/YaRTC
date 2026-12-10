@@ -196,7 +196,7 @@ func Dial(ctx context.Context, creds Credentials, roots *tls.Config) (*Client, e
 		cfg.InsecureSkipVerify = false
 		cfg.MinVersion = tls.VersionTLS12
 	}
-	raw, err := netprofile.DialContext(ctx, "tcp", Registrar)
+	raw, err := netprofile.DialContext(ctx, "tcp4", Registrar)
 	var conn net.Conn
 	if err == nil {
 		secure := tls.Client(raw, cfg)
