@@ -31,8 +31,8 @@ jobs:
         with:
           name: yartc-station
           path: |
-            station/dist/YARTC-station-bergamot.yampkg
-            station/dist/YARTC-station-bergamot.yampkg.sha256
+            station/dist/YARTC-station.yampkg
+            station/dist/YARTC-station.yampkg.sha256
             station/dist/yartc-station-armv7
 
   client:
