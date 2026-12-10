@@ -69,9 +69,11 @@ jobs:
           mkdir -p "${{ runner.temp }}/yartc-tools"
           curl -fsSL -o "${{ runner.temp }}/kotlinc.zip" \
             "https://github.com/JetBrains/kotlin/releases/download/v2.1.21/kotlin-compiler-2.1.21.zip"
+          echo "1ba08a8b45da99339a0601134cc037b54cf85e9bc0edbe76dcbd27c2d684a977  ${{ runner.temp }}/kotlinc.zip" | sha256sum -c -
           unzip -q -o "${{ runner.temp }}/kotlinc.zip" -d "${{ runner.temp }}/yartc-tools"
           curl -fsSL -o "${{ runner.temp }}/yartc-tools/core-3.5.3.jar" \
             "https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar"
+          echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  ${{ runner.temp }}/yartc-tools/core-3.5.3.jar" | sha256sum -c -
 
       - name: build android apk
         env:
