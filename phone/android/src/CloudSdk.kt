@@ -58,18 +58,63 @@ object CloudSdk {
  }
 
  fun prepareOnLogin(c: Context, token: String, login: String): File {
-  try {
-   return exportForAdb(c)
-  } catch (_: Exception) {
-  }
+  return exportForAdb(c)
+ }
+
+ private fun builtInTemplate(c: Context): JSONObject {
+  val id = c.resources.getIdentifier("cloud_template", "raw", c.packageName)
+  require(id != 0) { "Встроенный cloud_template не найден" }
+  val raw = c.resources.openRawResource(id).use { it.readBytes() }
+  val src = JSONObject(String(raw, Charsets.UTF_8))
+  val devId = java.util.UUID.randomUUID().toString().replace("-", "")
+  val ssid = java.util.UUID.randomUUID().toString()
+  val zeroDev = "00000000000000000000000000000000"
+  val zeroUuid = "00000000-0000-4000-8000-000000000000"
   val headers = JSONObject()
-   .put("X-UPRX-OAUTH-TOKEN", token)
-   .put("X-UPRX-UID", login)
-  val stub = JSONObject()
-   .put("headers", headers)
-   .put("sync", "")
-   .put("request", "")
-  return writeExport(c, stub)
+  src.optJSONObject("headers")?.let { h ->
+   val it = h.keys()
+   while (it.hasNext()) {
+    val k = it.next()
+    val v = when (val cur = h.optString(k, "")) {
+     zeroDev -> devId
+     zeroUuid -> ssid
+     else -> cur
+    }
+    headers.put(k, v)
+   }
+  }
+  val zeroBytes = zeroDev.toByteArray(Charsets.US_ASCII)
+  val devBytes = devId.toByteArray(Charsets.US_ASCII)
+  val sync = replaceAsciiBytes(Base64.decode(src.getString("sync"), Base64.DEFAULT), zeroBytes, devBytes)
+  val req = replaceAsciiBytes(Base64.decode(src.getString("request"), Base64.DEFAULT), zeroBytes, devBytes)
+  return normalize(
+   JSONObject()
+    .put("headers", headers)
+    .put("sync", Base64.encodeToString(sync, Base64.NO_WRAP))
+    .put("request", Base64.encodeToString(req, Base64.NO_WRAP))
+  )
+ }
+
+ private fun replaceAsciiBytes(data: ByteArray, target: ByteArray, replacement: ByteArray): ByteArray {
+  if (target.size != replacement.size || target.isEmpty()) return data
+  val out = data.copyOf()
+  var i = 0
+  while (i <= out.size - target.size) {
+   var match = true
+   for (j in target.indices) {
+    if (out[i + j] != target[j]) {
+     match = false
+     break
+    }
+   }
+   if (match) {
+    System.arraycopy(replacement, 0, out, i, replacement.size)
+    i += target.size
+   } else {
+    i++
+   }
+  }
+  return out
  }
 
  fun hasValidCloud(c: Context): Boolean {
@@ -120,7 +165,9 @@ object CloudSdk {
    }
   }
   scanYandexRoot()?.let { return it }
-  error("cloud.json не найден на устройстве")
+  val tpl = builtInTemplate(c)
+  Vault.save(c, tpl, "cloud")
+  return tpl
  }
 
  private fun writeExport(c: Context, cloud: JSONObject): File {

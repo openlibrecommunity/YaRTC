@@ -18,10 +18,10 @@ go tool mage -d station package
 
 The `package` target downloads `yam-publish` from [YAM 0.2.5](https://github.com/nyakokitsu/yam/releases/tag/yam-v0.2.5) for the build host and verifies its SHA-256 checksum. Set `YAM_PUBLISH` to use a local executable instead.
 
-Generate `dashboard-setup.json` and `exit.json`:
+Generate `dashboard-setup.json` and `exit.json` (uses built-in anonymized cloud template by default, or pass `-cloud cloud.json`):
 
 ```sh
-go run ./station/cmd/yartc-prepare -out private -oauth-client oauth-client.json -cloud cloud.json
+go run ./station/cmd/yartc-prepare -out private -oauth-client oauth-client.json
 ```
 
 Copy station/dist/YARTC-station.yampkg to the speaker, also copy exit.json and dashboard-setup.json files to the speaker.

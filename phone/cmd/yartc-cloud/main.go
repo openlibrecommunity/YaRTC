@@ -34,13 +34,31 @@ func run(ctx context.Context, args []string) error {
 		return runPush(ctx, args[1:])
 	case "parse":
 		return runParse(args[1:])
+	case "template", "init":
+		return runTemplate(args[1:])
 	default:
 		return usage()
 	}
 }
 
 func usage() error {
-	return errors.New("usage: yartc-cloud <pull|push|parse> [flags]")
+	return errors.New("usage: yartc-cloud <pull|push|parse|template> [flags]")
+}
+
+func runTemplate(args []string) error {
+	fs := flag.NewFlagSet("template", flag.ContinueOnError)
+	out := fs.String("out", "cloud.json", "output file path or - for stdout")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg := cloudsdk.DefaultTemplate()
+	if err := writeOutput(*out, cfg); err != nil {
+		return err
+	}
+	if *out != "-" {
+		fmt.Printf("saved %s (from built-in template)\n", *out)
+	}
+	return nil
 }
 
 func runPull(ctx context.Context, args []string) error {
@@ -57,7 +75,8 @@ func runPull(ctx context.Context, args []string) error {
 	client := &cloudsdk.ADBClient{ADB: *adb, Serial: *serial}
 	cfg, source, err := client.PullCloud(ctx)
 	if err != nil {
-		return err
+		cfg = cloudsdk.DefaultTemplate()
+		source = "built-in template"
 	}
 	if err := writeOutput(*out, cfg); err != nil {
 		return err
