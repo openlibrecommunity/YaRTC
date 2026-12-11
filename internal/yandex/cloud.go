@@ -6,12 +6,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/encoding/protowire"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"yartc/internal/callsip"
 	"yartc/internal/netprofile"
@@ -22,6 +26,69 @@ type CloudConfig struct {
 	Sync    []byte            `json:"sync"`
 	Request []byte            `json:"request"`
 	Speaker string            `json:"speaker,omitempty"`
+	UID     string            `json:"uid,omitempty"`
+}
+
+var (
+	puidMu    sync.Mutex
+	puidCache = map[[32]byte]string{}
+)
+
+func isDigits(s string) bool {
+	if len(s) == 0 || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func resolvePUID(ctx context.Context, token, configured string) string {
+	if configured = strings.TrimSpace(configured); isDigits(configured) {
+		return configured
+	}
+	sum := sha256.Sum256([]byte(token))
+	puidMu.Lock()
+	if cached, ok := puidCache[sum]; ok {
+		puidMu.Unlock()
+		return cached
+	}
+	puidMu.Unlock()
+	reqCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "https://login.yandex.ru/info?format=json", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "OAuth "+token)
+	transport := &http.Transport{Proxy: nil, DialContext: netprofile.DialContext, TLSHandshakeTimeout: 4 * time.Second}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 32768))
+	if err != nil {
+		return ""
+	}
+	var info struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(body, &info) != nil || !isDigits(info.ID) {
+		return ""
+	}
+	puidMu.Lock()
+	puidCache[sum] = info.ID
+	puidMu.Unlock()
+	return info.ID
 }
 
 func callPhrase(speaker string) string {
@@ -137,16 +204,87 @@ func patchOptional(b []byte, path []protowire.Number, fn func([]byte) ([]byte, e
 	}
 	return rewrite(b, path[0], child)
 }
-func rewriteAuthBlock(token string) func([]byte) ([]byte, error) {
+func rewriteAuthBlock(token, puid string) func([]byte) ([]byte, error) {
 	return func(b []byte) ([]byte, error) {
 		b, e := rewrite(b, 1, []byte(token))
 		if e != nil {
 			return nil, e
 		}
+		if puid != "" {
+			return rewrite(b, 2, []byte(puid))
+		}
 		return rewrite(b, 2, nil)
 	}
 }
-func prepareProfiles(cfg CloudConfig, token, requestID, syncID, textID string) ([]byte, []byte, error) {
+func wireVarint(b []byte, field protowire.Number) (uint64, bool) {
+	for len(b) > 0 {
+		n, t, z := protowire.ConsumeTag(b)
+		if z < 0 {
+			return 0, false
+		}
+		b = b[z:]
+		k := protowire.ConsumeFieldValue(n, t, b)
+		if k < 0 || k > len(b) {
+			return 0, false
+		}
+		if n == field && t == protowire.VarintType {
+			v, sz := protowire.ConsumeVarint(b)
+			return v, sz > 0
+		}
+		b = b[k:]
+	}
+	return 0, false
+}
+func rewriteRepeatedField(b []byte, field protowire.Number, fn func([]byte) ([]byte, error)) ([]byte, error) {
+	out := make([]byte, 0, len(b))
+	for len(b) > 0 {
+		n, t, z := protowire.ConsumeTag(b)
+		if z < 0 {
+			return nil, errors.New("invalid profile tag")
+		}
+		k := protowire.ConsumeFieldValue(n, t, b[z:])
+		if k < 0 || z+k > len(b) {
+			return nil, errors.New("invalid profile length")
+		}
+		if n == field && t == protowire.BytesType {
+			v, sz := protowire.ConsumeBytes(b[z:])
+			if sz < 0 {
+				return nil, errors.New("invalid profile bytes")
+			}
+			nv, err := fn(v)
+			if err != nil {
+				return nil, err
+			}
+			if nv != nil {
+				out = append(out, fieldBytes(field, nv)...)
+			}
+		} else {
+			out = append(out, b[:z+k]...)
+		}
+		b = b[z+k:]
+	}
+	return out, nil
+}
+func patchPhoneCallsCapability(env []byte, accountID string) ([]byte, error) {
+	if accountID == "" {
+		return env, nil
+	}
+	return rewriteRepeatedField(env, 3, func(ep []byte) ([]byte, error) {
+		return rewriteRepeatedField(ep, 5, func(capMsg []byte) ([]byte, error) {
+			capType, ok := wireVarint(capMsg, 2)
+			if !ok || capType != 33 {
+				return capMsg, nil
+			}
+			return patchOptional(capMsg, []protowire.Number{1, 3, 5}, func(acc []byte) ([]byte, error) {
+				if v, err := wireValues(acc, 5); err == nil && len(v) == 1 {
+					return rewrite(acc, 5, []byte(accountID))
+				}
+				return acc, nil
+			})
+		})
+	})
+}
+func prepareProfiles(cfg CloudConfig, token, puid, login, requestID, syncID, textID string) ([]byte, []byte, error) {
 	sync := bytes.TrimPrefix(cfg.Sync, []byte("AAPI"))
 	request := bytes.TrimPrefix(cfg.Request, []byte("AAPI"))
 	if len(sync) == 0 || len(request) == 0 || len(sync) > 131072 || len(request) > 131072 {
@@ -171,7 +309,7 @@ func prepareProfiles(cfg CloudConfig, token, requestID, syncID, textID string) (
 		if e != nil {
 			return nil, e
 		}
-		return patchOptional(b, []protowire.Number{8}, rewriteAuthBlock(token))
+		return patchOptional(b, []protowire.Number{8}, rewriteAuthBlock(token, puid))
 	})
 	if e != nil {
 		return nil, nil, e
@@ -196,14 +334,24 @@ func prepareProfiles(cfg CloudConfig, token, requestID, syncID, textID string) (
 		if e != nil {
 			return nil, e
 		}
-		return patchOptional(b, []protowire.Number{5}, func(opts []byte) ([]byte, error) {
+		b, e = patchOptional(b, []protowire.Number{5}, func(opts []byte) ([]byte, error) {
 			if v, err := wireValues(opts, 1); err == nil && len(v) == 1 {
 				opts, err = rewrite(opts, 1, []byte(token))
 				if err != nil {
 					return nil, err
 				}
 			}
-			return patchOptional(opts, []protowire.Number{28}, rewriteAuthBlock(token))
+			return patchOptional(opts, []protowire.Number{28}, rewriteAuthBlock(token, puid))
+		})
+		if e != nil {
+			return nil, e
+		}
+		capID := puid
+		if capID == "" {
+			capID = login
+		}
+		return patchOptional(b, []protowire.Number{19}, func(env []byte) ([]byte, error) {
+			return patchPhoneCallsCapability(env, capID)
 		})
 	})
 	if e != nil {
@@ -223,8 +371,9 @@ func CreateOwnCall(ctx context.Context, cfg CloudConfig, token, login, requestID
 	if token == "" || strings.ContainsAny(token, " \r\n\t") || !sipLogin.MatchString(login) || len(requestID) != 36 {
 		return zero, errors.New("invalid cloud session")
 	}
+	puid := resolvePUID(ctx, token, cfg.UID)
 	syncID, textID := uuid(), uuid()
-	sync, request, e := prepareProfiles(cfg, token, requestID, syncID, textID)
+	sync, request, e := prepareProfiles(cfg, token, puid, login, requestID, syncID, textID)
 	if e != nil {
 		return zero, e
 	}
@@ -236,7 +385,11 @@ func CreateOwnCall(ctx context.Context, cfg CloudConfig, token, login, requestID
 	}
 	headers.Del("X-UPRX-AUTH-TOKEN")
 	headers.Set("X-UPRX-OAUTH-TOKEN", token)
-	headers.Set("X-UPRX-UID", login)
+	if puid != "" {
+		headers.Set("X-UPRX-UID", puid)
+	} else {
+		headers.Set("X-UPRX-UID", login)
+	}
 	headers.Set("X-UPRX-SSID", uuid())
 	headers.Set("X-UPRX-RETRY-COUNT", "0")
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
