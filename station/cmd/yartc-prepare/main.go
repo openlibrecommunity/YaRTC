@@ -34,6 +34,7 @@ import (
 	"golang.org/x/term"
 	"google.golang.org/protobuf/encoding/protowire"
 	"yartc/internal/callsip"
+	"yartc/internal/cloudsdk"
 	"yartc/internal/proxy"
 	"yartc/internal/yandex"
 )
@@ -155,7 +156,13 @@ func run() error {
 		}
 		printCloudSummary(cloud)
 	} else {
-		printMissingCloudWarning()
+		raw, err := cloudsdk.DefaultTemplateJSON()
+		if err != nil {
+			return fmt.Errorf("cloud template: %w", err)
+		}
+		cloud = json.RawMessage(raw)
+		fmt.Println("Использую встроенный обезличенный cloud-шаблон.")
+		printCloudSummary(cloud)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
