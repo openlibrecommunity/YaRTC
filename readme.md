@@ -1,10 +1,10 @@
-<div align="center">
+<img width="698" height="464" alt="image" src="https://github.com/user-attachments/assets/921df659-3a59-4073-bbcb-49e4cdbbf8ba" /><div align="center">
 
 # YARTC
 
 VPN over a Yandex Station.
 
-<a href="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru-h&notitle"><img src="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru-h&notitle" alt="repository views"></a>
+<a href="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru-h&notitle"><img src="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru&notitle" alt="repository views"></a>
 
 `go` `kotlin` `android`
 
