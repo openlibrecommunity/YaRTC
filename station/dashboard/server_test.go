@@ -1,12 +1,15 @@
 package dashboard
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,4 +129,59 @@ func TestControlSocketCLI(t *testing.T) {
 		t.Fatalf("unexpected persisted config: %+v err=%v", cfg, err)
 	}
 	_ = filepath.Join(dir, "dashboard.json")
+}
+
+func TestServeLogsControlSocketError(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Setup(dir, Config{Listen: "127.0.0.1:0"}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, ctlSocketName)
+	if err := os.Mkdir(socket, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(socket, "blocker"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	oldStderr := os.Stderr
+	os.Stderr = writer
+	defer func() {
+		os.Stderr = oldStderr
+		writer.Close()
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx) }()
+	line := make(chan string, 1)
+	go func() {
+		text, _ := bufio.NewReader(reader).ReadString('\n')
+		line <- text
+	}()
+	select {
+	case got := <-line:
+		if !strings.Contains(got, "control socket:") || !strings.Contains(got, ctlSocketName) {
+			t.Errorf("missing control socket error: %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("timed out waiting for control socket error")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("timed out waiting for server shutdown")
+	}
 }
