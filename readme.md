@@ -56,6 +56,7 @@ go run ./phone/cmd/yartc-cloud push cloud.json
 ## verified on
 
 - bergamot (mini 3)
+- tulip (mini 1)
 
 ## usage
 
