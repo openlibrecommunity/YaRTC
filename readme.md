@@ -1,7 +1,5 @@
 <div align="center">
 
-# YARTC
-
 <img src="assets/logo.jpg" alt="logo" width="300">
 
 VPN over a Yandex Station.
