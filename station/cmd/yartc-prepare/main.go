@@ -87,6 +87,8 @@ type options struct {
 	force      bool
 	skipSIP    bool
 	skipDevice bool
+	quiet      bool
+	requireSIP bool
 }
 
 func run() error {
@@ -96,7 +98,7 @@ func run() error {
 	flag.StringVar(&o.listen, "listen", "0.0.0.0:8789", "адрес HTTPS-панели")
 	flag.BoolVar(&o.enable, "enable", true, "включить приёмник после установки")
 	flag.StringVar(&o.cloudPath, "cloud", "", "файл с cloud-профилем (exit.json, dashboard-setup.json или сам объект)")
-	flag.StringVar(&o.oauthPath, "oauth-client", "", "файл с oauth_client (client_id/client_secret); по умолчанию встроенный")
+	flag.StringVar(&o.oauthPath, "oauth-client", "", "oauth_client: файл client_id/client_secret, dashboard.json или quark.cfg; по умолчанию встроенный")
 	flag.StringVar(&o.tokenPath, "xtoken-file", "", "файл с готовым x-token/access token (пропустить QR-вход)")
 	flag.StringVar(&o.tokenKind, "token-kind", "auto", "тип токена в -xtoken-file: auto, x-token или access-token")
 	flag.DurationVar(&o.timeout, "timeout", 5*time.Minute, "сколько ждать подтверждения входа")
@@ -106,6 +108,8 @@ func run() error {
 	flag.BoolVar(&o.force, "force", false, "перезаписать существующие файлы")
 	flag.BoolVar(&o.skipSIP, "skip-sip", false, "не проверять SIP-регистрацию")
 	flag.BoolVar(&o.skipDevice, "skip-devices", false, "не запрашивать список колонок")
+	flag.BoolVar(&o.quiet, "quiet", false, "не выводить сведения об oauth-клиенте и cloud-профиле")
+	flag.BoolVar(&o.requireSIP, "require-sip", false, "остановиться, если сервер звонков отклонил вход")
 	flag.Parse()
 
 	if o.timeout <= 0 || o.timeout > 30*time.Minute {
@@ -140,7 +144,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if o.oauthPath == "" {
+	if o.oauthPath == "" && !o.quiet {
 		fmt.Println("ПРЕДУПРЕЖДЕНИЕ: -oauth-client не указан; встроенный паспортный клиент может не подходить для ATS/SIP (передайте client_id/client_secret клиента колонки).")
 	}
 
@@ -154,7 +158,9 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		printCloudSummary(cloud)
+		if !o.quiet {
+			printCloudSummary(cloud)
+		}
 	} else {
 		raw, err := cloudsdk.DefaultTemplateJSON()
 		if err != nil {
@@ -162,7 +168,9 @@ func run() error {
 		}
 		cloud = json.RawMessage(raw)
 		fmt.Println("Использую встроенный обезличенный cloud-шаблон.")
-		printCloudSummary(cloud)
+		if !o.quiet {
+			printCloudSummary(cloud)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -190,7 +198,9 @@ func run() error {
 		checkDevices(ctx, accessToken)
 	}
 	if !o.skipSIP {
-		checkSIP(ctx, accessToken, login)
+		if code := checkSIP(ctx, accessToken, login); o.requireSIP && code == 401 {
+			return fmt.Errorf("сервер звонков Яндекса отклонил вход (код %d): не подходит OAuth-клиент, нужен oauth-client.json клиента колонки", code)
+		}
 	}
 
 	key, err := loadPairingKey(o.keyPath)
@@ -253,7 +263,7 @@ func run() error {
 		return fmt.Errorf("не удалось записать %s: %w", exitPath, err)
 	}
 
-	printDone(dashPath, exitPath, cloud != nil)
+	printDone(dashPath, exitPath, cloud != nil, o.quiet)
 	return nil
 }
 
@@ -672,29 +682,42 @@ func loadOAuthClient(path string) (yandex.AppCredentials, error) {
 	if path == "" {
 		return yandex.AppCredentials{ClientID: builtinClientID, ClientSecret: builtinClientSecret}, nil
 	}
-	raw, err := readPrivate(path, 16384)
+	// quark.cfg is tens of kilobytes, so the limit is generous.
+	raw, err := readPrivate(path, 1<<20)
 	if err != nil {
 		return yandex.AppCredentials{}, fmt.Errorf("oauth-client: %w", err)
 	}
-	var creds yandex.AppCredentials
-	if json.Unmarshal(raw, &creds) == nil && creds.ClientID != "" && creds.ClientSecret != "" {
-		if !tokenPattern.MatchString(creds.ClientID) || !tokenPattern.MatchString(creds.ClientSecret) {
-			return yandex.AppCredentials{}, errors.New("oauth-client: client_id/client_secret должны быть по 32 буквы или цифры")
-		}
-		return creds, nil
+	// Accept, in order: a flat {client_id, client_secret}; a wrapper with an
+	// "oauth_client" object (a station dashboard.json); and the Yandex quasar
+	// config quark.cfg, whose authd.authToken* client is the one ATS/SIP needs.
+	var flat yandex.AppCredentials
+	if json.Unmarshal(raw, &flat) == nil && flat.ClientID != "" && flat.ClientSecret != "" {
+		return validClient(flat)
 	}
-	var top map[string]json.RawMessage
-	if json.Unmarshal(raw, &top) == nil {
-		if nested, ok := top["oauth_client"]; ok {
-			if json.Unmarshal(nested, &creds) == nil && creds.ClientID != "" && creds.ClientSecret != "" {
-				if !tokenPattern.MatchString(creds.ClientID) || !tokenPattern.MatchString(creds.ClientSecret) {
-					return yandex.AppCredentials{}, errors.New("oauth-client: client_id/client_secret должны быть по 32 буквы или цифры")
-				}
-				return creds, nil
-			}
+	var doc struct {
+		OAuthClient *yandex.AppCredentials `json:"oauth_client"`
+		Authd       *struct {
+			ClientID     string `json:"authTokenClientId"`
+			ClientSecret string `json:"authTokenClientSecret"`
+		} `json:"authd"`
+	}
+	if json.Unmarshal(raw, &doc) == nil {
+		if c := doc.OAuthClient; c != nil && c.ClientID != "" {
+			return validClient(*c)
+		}
+		if a := doc.Authd; a != nil && a.ClientID != "" {
+			return validClient(yandex.AppCredentials{ClientID: a.ClientID, ClientSecret: a.ClientSecret})
 		}
 	}
-	return yandex.AppCredentials{}, errors.New("oauth-client: ожидается {\"client_id\":\"...\",\"client_secret\":\"...\"}")
+	return yandex.AppCredentials{}, errors.New("oauth-client: ожидается {\"client_id\":\"...\",\"client_secret\":\"...\"}, dashboard.json или quark.cfg")
+}
+
+// validClient rejects anything that is not a 32-character client id and secret.
+func validClient(c yandex.AppCredentials) (yandex.AppCredentials, error) {
+	if !tokenPattern.MatchString(c.ClientID) || !tokenPattern.MatchString(c.ClientSecret) {
+		return yandex.AppCredentials{}, errors.New("oauth-client: client_id/client_secret должны быть по 32 буквы или цифры")
+	}
+	return c, nil
 }
 
 func parseTokenFile(raw []byte, kind string) (string, bool, error) {
@@ -983,22 +1006,29 @@ func checkDevices(ctx context.Context, token string) {
 	}
 }
 
-func checkSIP(ctx context.Context, token, login string) {
+// checkSIP reports the registration code, or 0 if the server was not reached.
+func checkSIP(ctx context.Context, token, login string) int {
 	probe, err := yandex.ProbeSIP(ctx, token, login)
 	if err != nil {
 		if probe.Registration == 401 || probe.Registration == 403 {
 			fmt.Printf("ПРЕДУПРЕЖДЕНИЕ: SIP отклонил токен (код %d).\n", probe.Registration)
-			return
+			return probe.Registration
 		}
 		fmt.Println("ПРЕДУПРЕЖДЕНИЕ: SIP-проверка не удалась:", err)
 		fmt.Println("Это может быть ограничение сети на этом компьютере; станция проверит соединение сама.")
-		return
+		return probe.Registration
 	}
 	if probe.Registration == 200 {
 		fmt.Println("SIP-регистрация: OK (TLS проверен).")
-		return
+		return probe.Registration
+	}
+	if probe.Registration == 403 {
+		// The server sends 403 to a refused address before it looks at the token.
+		fmt.Println("ПРЕДУПРЕЖДЕНИЕ: сервер звонков отклоняет внешний IP этой сети (403), токен он не проверял.")
+		return probe.Registration
 	}
 	fmt.Printf("ПРЕДУПРЕЖДЕНИЕ: SIP вернул код %d.\n", probe.Registration)
+	return probe.Registration
 }
 
 func randomHex(bytesCount int) string {
@@ -1015,19 +1045,23 @@ func randomHex(bytesCount int) string {
 	return string(out)
 }
 
-func printDone(dashboardPath, exitPath string, hasCloud bool) {
+func printDone(dashboardPath, exitPath string, hasCloud, quiet bool) {
 	fmt.Println()
 	fmt.Println("Готово. Записаны файлы:")
 	fmt.Println("  ", dashboardPath)
 	fmt.Println("  ", exitPath)
-	fmt.Println()
-	fmt.Println("Установка на колонку (как root):")
-	fmt.Printf("  scp %q %q root@<адрес-колонки>:/private/\n", dashboardPath, exitPath)
-	fmt.Println("  /data/yam/bin/yartc-station setup /private/dashboard-setup.json /private/exit.json")
-	fmt.Println("  /data/yam/bin/yartc-station enable")
-	fmt.Println()
-	fmt.Println("Пароль панели: /data/yam/var/local.yartc-station/admin-password.txt")
-	fmt.Println("Панель: https://<адрес-колонки>:8789/")
+	// The installer does the copy, setup and enable itself, so under -quiet the
+	// manual instructions and panel details would only confuse.
+	if !quiet {
+		fmt.Println()
+		fmt.Println("Установка на колонку (как root):")
+		fmt.Printf("  scp %q %q root@<адрес-колонки>:/private/\n", dashboardPath, exitPath)
+		fmt.Println("  /data/yam/bin/yartc-station setup /private/dashboard-setup.json /private/exit.json")
+		fmt.Println("  /data/yam/bin/yartc-station enable")
+		fmt.Println()
+		fmt.Println("Пароль панели: /data/yam/var/local.yartc-station/admin-password.txt")
+		fmt.Println("Панель: https://<адрес-колонки>:8789/")
+	}
 	if !hasCloud {
 		fmt.Println()
 		fmt.Println("ВНИМАНИЕ: без cloud-профиля сопряжение телефона и звонки не заработают.")

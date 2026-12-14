@@ -8,7 +8,13 @@ MANAGER=$DATA/manager.pid
 CHILD=$DATA/child.pid
 export GOMEMLIMIT=32MiB GOGC=70
 owned_manager(){ [ -r "$MANAGER" ] || return 1; p=$(cat "$MANAGER"); [ -r "/proc/$p/cmdline" ] && tr '\000' ' ' <"/proc/$p/cmdline" | grep -Fq "$SELF run"; }
-owned_child(){ [ -r "$CHILD" ] || return 1; c=$(cat "$CHILD"); [ -r "/proc/$c/exe" ] && [ "$(readlink "/proc/$c/exe")" = "$(readlink -f "$BIN")" ]; }
+owned_child(){ [ -r "$CHILD" ] || return 1; c=$(cat "$CHILD"); case "$(readlink "/proc/$c/exe" 2>/dev/null)" in */yartc-station/*/bin/yartc-station-core*) return 0;; esac;return 1; }
+# A killed manager leaves its child and firewall rules behind.
+drop_orphans(){
+ if owned_child;then kill -TERM "$c" 2>/dev/null||true;n=0;while owned_child && [ "$n" -lt 10 ];do sleep 1;n=$((n+1));done;if owned_child;then kill -KILL "$c" 2>/dev/null||true;fi;fi
+ iptables -w -S OUTPUT 2>/dev/null | grep -e "--comment yartc-station-" | sed "s/^-A/-D/" | while read -r r;do iptables -w $r||true;done
+ rm -f "$CHILD"
+}
 fix_owner(){ [ "$(id -u)" != 0 ] || chown -R 20070:20070 "$DATA" 2>/dev/null || true; }
 case "${1:-status}" in
 setup)
@@ -35,11 +41,20 @@ enable)
 disable) rm -f "$DATA/autostart";"$ROOT/bin/yartc-station" stop;;
 start)
  if owned_manager;then echo 'Station service already running';exit 0;fi
- nohup /bin/sh "$SELF" run >"$DATA/manager.log" 2>&1 </dev/null &
+ # adbd kills everything in the session of a closed shell, so nohup alone is
+ # not enough: give the manager its own session and wait until it is there.
+ detach=;if command -v setsid >/dev/null;then detach=setsid;fi
+ $detach nohup /bin/sh "$SELF" run >"$DATA/manager.log" 2>&1 </dev/null &
+ n=0;until owned_manager;do
+  [ "$n" -lt 10 ] || { echo 'Station service did not start';cat "$DATA/manager.log";exit 1; }
+  sleep 1;n=$((n+1))
+ done
  echo 'Station service starting; HTTPS API port 8789'
  ;;
 stop)
  if owned_manager;then kill -TERM "$p";n=0;while owned_manager && [ "$n" -lt 15 ];do sleep 1;n=$((n+1));done;fi
+ if owned_manager;then echo 'Station service did not stop';exit 1;fi
+ drop_orphans
  echo 'Station service stopped'
  ;;
 restart)
@@ -76,8 +91,9 @@ info)
 run)
  [ "$(id -u)" = 0 ] || { echo 'Root manager required';exit 1; }
  if owned_manager;then echo 'Manager exists';exit 1;fi
+ drop_orphans
  umask 077;echo $$ >"$MANAGER";COMMENT=yartc-station-$$
- rule(){ iptables "$@" OUTPUT -p tcp --dport 5081 -m owner --uid-owner 0 -m comment --comment "$COMMENT" -j REJECT; }
+ rule(){ iptables -w "$@" OUTPUT -p tcp --dport 5081 -m owner --uid-owner 0 -m comment --comment "$COMMENT" -j REJECT; }
  cleanup(){ trap - EXIT INT TERM;if owned_child;then kill -TERM "$c" 2>/dev/null||true;n=0;while owned_child && [ "$n" -lt 10 ];do sleep 1;n=$((n+1));done;if owned_child;then kill -KILL "$c" 2>/dev/null||true;fi;fi;rule -D 2>/dev/null||true;rm -f "$MANAGER" "$CHILD"; }
  trap cleanup EXIT;trap 'cleanup;exit 0' INT TERM
  (parent=$$;while [ -r "/proc/$parent/cmdline" ] && tr '\000' ' ' <"/proc/$parent/cmdline" | grep -Fq "$SELF run";do sleep 5;done;rule -D 2>/dev/null||true) >/dev/null 2>&1 </dev/null &

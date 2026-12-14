@@ -12,6 +12,15 @@ VPN over a Yandex Station.
 
 ## install
 
+The interactive installer does everything below, over ADB or SSH. Take `YARTC-installer-*` from the releases (no Go needed), or run it from the repository:
+
+```sh
+go run ./installer -station 192.168.1.10:5555
+go tool mage -d installer build   # self-contained Windows and Linux binaries in installer/dist
+```
+
+It keeps account tokens in `private/` inside the current directory. Manual installation:
+
 ```sh
 go tool mage -d station package
 ```

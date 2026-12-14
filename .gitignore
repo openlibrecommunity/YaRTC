@@ -8,6 +8,8 @@
 .env.*
 !.env.example
 /private/
+/installer/bundle/
+/installer/.cache/
 /local-data/
 /work/
 /memory.md

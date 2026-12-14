@@ -177,8 +177,42 @@ func TestLoadOAuthClient(t *testing.T) {
 		t.Fatalf("nested: %v %v", got, err)
 	}
 
+	// A Yandex quasar quark.cfg: the client lives under authd.authToken*.
+	other := "fedcba9876543210fedcba9876543210"
+	quark := filepath.Join(dir, "quark.cfg")
+	body := `{"aliced":{"port":9875},"authd":{"xTokenClientId":"` + other +
+		`","xTokenClientSecret":"` + other +
+		`","authTokenClientId":"` + creds +
+		`","authTokenClientSecret":"` + creds + `","port":9878},"wifid":{"port":9877}}`
+	if err := os.WriteFile(quark, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = loadOAuthClient(quark)
+	if err != nil || got.ClientID != creds || got.ClientSecret != creds {
+		t.Fatalf("quark: %v %v", got, err)
+	}
+
 	if _, err := loadOAuthClient(filepath.Join(dir, "missing.json")); err == nil {
 		t.Fatal("expected missing file error")
+	}
+}
+
+// TestLoadOAuthClientFromRealQuark checks a real quark.cfg, when one is given
+// in YARTC_QUARK. It never prints the credential.
+func TestLoadOAuthClientFromRealQuark(t *testing.T) {
+	path := os.Getenv("YARTC_QUARK")
+	if path == "" {
+		t.Skip("no quark.cfg provided")
+	}
+	got, err := loadOAuthClient(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tokenPattern.MatchString(got.ClientID) || !tokenPattern.MatchString(got.ClientSecret) {
+		t.Fatal("quark.cfg did not yield a 32-character client")
+	}
+	if got.ClientID == builtinClientID {
+		t.Fatal("quark.cfg returned the passport client; the ATS client was expected")
 	}
 }
 

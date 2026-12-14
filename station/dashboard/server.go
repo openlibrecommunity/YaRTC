@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"golang.org/x/crypto/pbkdf2"
 	"math/big"
 	"net"
@@ -276,6 +277,8 @@ func (s *Server) worker(ctx context.Context) {
 			done = make(chan struct{})
 			go func() {
 				defer close(done)
+				lastError := ""
+				delay := retryDelay
 				for child.Err() == nil {
 					report := callapp.WithReporter(child, func(line string) {
 						s.mu.Lock()
@@ -291,22 +294,43 @@ func (s *Server) worker(ctx context.Context) {
 							s.phase = "waiting"
 						}
 					})
-					callapp.Run(report, []string{"--role", "exit", "--config", active, "--seconds", "86400"})
+					err := callapp.Run(report, []string{"--role", "exit", "--config", active, "--seconds", "86400"})
 					if child.Err() != nil {
 						return
 					}
+					// Retries repeat every few seconds: log only a new reason.
+					if err != nil && err.Error() != lastError {
+						lastError = err.Error()
+						fmt.Println("EXIT_ERROR", lastError)
+					}
+					delay = nextDelay(delay, err)
 					s.mu.Lock()
 					s.phase = "reconnecting"
 					s.mu.Unlock()
 					select {
 					case <-child.Done():
 						return
-					case <-time.After(3 * time.Second):
+					case <-time.After(delay):
 					}
 				}
 			}()
 		}
 	}
+}
+
+const (
+	retryDelay    = 3 * time.Second
+	rejectedDelay = 30 * time.Second
+	maxDelay      = 15 * time.Minute
+)
+
+// nextDelay backs off while the call server rejects the sign-in: hammering it
+// cannot help and may get the address blocked. Other failures retry quickly.
+func nextDelay(previous time.Duration, err error) time.Duration {
+	if err == nil || !strings.Contains(err.Error(), "SIP registration status 4") {
+		return retryDelay
+	}
+	return min(max(previous*2, rejectedDelay), maxDelay)
 }
 func (s *Server) json(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
