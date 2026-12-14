@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"golang.org/x/crypto/pbkdf2"
 	"math/big"
 	"net"
@@ -194,7 +195,11 @@ func mustRead(path string) []byte       { b, _ := os.ReadFile(path); return b }
 func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.handle) }
 func (s *Server) Serve(ctx context.Context) error {
 	go s.worker(ctx)
-	go func() { _ = s.serveControl(ctx) }()
+	go func() {
+		if err := s.serveControl(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "control socket:", err)
+		}
+	}()
 	s.notify()
 	s.mu.Lock()
 	listen := s.cfg.Listen
