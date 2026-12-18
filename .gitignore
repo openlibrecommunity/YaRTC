@@ -9,7 +9,6 @@
 !.env.example
 /private/
 /cmd/yartc-installer/bundle/
-/.cache/
 /local-data/
 /work/
 /memory.md

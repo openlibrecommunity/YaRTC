@@ -12,7 +12,7 @@ VPN over a Yandex Station.
 
 ## install
 
-The interactive installer does everything below, over ADB or SSH. Take `YARTC-installer-*` from the releases (no Go needed), or run it from the repository:
+The interactive installer does everything below, over ADB or SSH. It is a full-screen terminal UI (arrows, Enter, PgUp/PgDn for the log, Ctrl+C to quit) that runs in whatever terminal starts it; on the classic Windows console it switches to UTF-8 and loads the bundled JetBrains Mono for the session, and falls back to ASCII glyphs if the font cannot be loaded. Take `YARTC-installer-*` from the releases (no Go needed), or run it from the repository:
 
 ```sh
 go run ./cmd/yartc-installer -station 192.168.1.10:5555

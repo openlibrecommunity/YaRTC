@@ -28,7 +28,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
-	"golang.org/x/term"
 )
 
 const (
@@ -45,34 +44,37 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// The first Ctrl+C lets the installer clean up, the second one kills it.
 	go func() { <-ctx.Done(); stop() }()
+	// In the full-screen interface Ctrl+C is a key, not a signal.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	adb := flag.String("adb", "", "путь к adb (по умолчанию ищется в PATH и Android SDK)")
 	station := flag.String("station", "", "IP:порт станции для ADB, предлагается по умолчанию")
-	inTerminal := flag.Bool("in-terminal", false, "не открывать встроенный терминал Windows")
 	flag.Parse()
-	if !*inTerminal && openTerminal(bundle()) {
-		return
+
+	// Shortcuts and launchers may start a double-clicked release binary in a
+	// system directory, while tokens belong next to the installer.
+	if bundle() != nil {
+		if self, err := os.Executable(); err == nil {
+			os.Chdir(filepath.Dir(self))
+		}
 	}
 
-	ui := newTerminal(ctx)
-	restoreFont := func() {}
-	if ui.tty && os.Getenv("WT_SESSION") == "" {
-		restoreFont = loadFont()
-	}
-	if *inTerminal && ui.tty {
-		// The embedded terminal has no title bar and so no close button.
-		ui.println(ui.paint(dim, "Ctrl+C — выход, окно перетаскивается за верхний край"))
-	}
+	ui := newTerminal(ctx, cancel)
 	err := run(ctx, ui, *adb, *station)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "\n"+ui.paint(red, "ОШИБКА: "+err.Error()))
+		ui.println("")
+		ui.println(ui.paint(red, "ОШИБКА: "+err.Error()))
 	}
 	// A double-clicked release binary owns its window, which closes on exit.
-	if ui.tty && bundle() != nil && ctx.Err() == nil && !errors.Is(err, errInterrupted) {
+	if ui.tty && bundle() != nil && !errors.Is(err, errInterrupted) {
 		ui.ask("Enter — закрыть", "")
 	}
-	restoreFont()
+	ui.close()
 	if err != nil {
+		if !ui.tty {
+			fmt.Fprintln(os.Stderr, "ОШИБКА: "+err.Error())
+		}
 		os.Exit(1)
 	}
 }
@@ -210,7 +212,8 @@ func (in *installer) build(ctx context.Context) error {
 // configure creates dashboard-setup.json and exit.json around the profile that
 // phoneCloud has saved.
 func (in *installer) configure(ctx context.Context) error {
-	args := []string{"-quiet", "-require-sip", "-out", in.private, "-cloud", filepath.Join(in.private, "cloud.json")}
+	// The installer draws the QR code of the login link itself, see output.
+	args := []string{"-quiet", "-no-qr", "-require-sip", "-out", in.private, "-cloud", filepath.Join(in.private, "cloud.json")}
 	if exists(filepath.Join(in.private, "dashboard-setup.json")) || exists(filepath.Join(in.private, "exit.json")) {
 		choice, err := in.ui.choose("В каталоге private уже есть конфигурация станции:",
 			"Создать заново (потребуется вход в Яндекс)", "Использовать существующую")
@@ -259,7 +262,8 @@ func (in *installer) configure(ctx context.Context) error {
 	args = append(args, "-oauth-client", client)
 	in.ui.info("Сейчас появится ссылка и QR-код: войдите аккаунтом владельца станции.")
 	cmd := in.helper(ctx, in.tools.prepare, args...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	out := in.ui.output()
+	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("yartc-prepare: %w", err)
 	}
@@ -693,13 +697,11 @@ func (in *installer) loadKey(path string) (ssh.Signer, error) {
 	signer, err := ssh.ParsePrivateKey(data)
 	var missing *ssh.PassphraseMissingError
 	if errors.As(err, &missing) {
-		fmt.Print("Пароль от ключа: ")
-		passphrase, readErr := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Println()
+		passphrase, readErr := in.ui.password("Пароль от ключа")
 		if readErr != nil {
 			return nil, fmt.Errorf("не удалось прочитать пароль: %w", readErr)
 		}
-		signer, err = ssh.ParsePrivateKeyWithPassphrase(data, passphrase)
+		signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(passphrase))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("SSH-ключ: %w", err)

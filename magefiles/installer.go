@@ -54,15 +54,6 @@ func buildInstaller(bundle, goos, goarch, suffix string) error {
 	if err := sh.Copy(filepath.Join(bundle, filepath.Base(stationPackage)), stationPackage); err != nil {
 		return err
 	}
-	if goos == "windows" {
-		terminal, err := windowsTerminal()
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(bundle, "terminal.zip"), terminal, 0644); err != nil {
-			return err
-		}
-	}
 	env := map[string]string{"GOOS": goos, "GOARCH": goarch, "CGO_ENABLED": "0"}
 	compile := func(out string, args ...string) error {
 		args = append([]string{"build", "-trimpath", "-ldflags=-s -w", "-o", out}, args...)

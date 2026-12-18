@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -200,14 +201,63 @@ func TestMenuKeys(t *testing.T) {
 	for keys, want := range map[string]int{
 		"\r": 0, "\x1b[B\r": 1, "\x1bOB\x1b[B\r": 2, "\x1b[A\r": 2, "\x1b[B\x1b[A\r": 0, "3\r": 2, "9x\r": 0,
 	} {
-		p := newPrompter(strings.NewReader(keys), io.Discard)
-		if got, err := p.menu([]string{"a", "b", "c"}); err != nil || got != want {
-			t.Errorf("%q: got %d %v, want %d", keys, got, err, want)
+		in := bufio.NewReader(strings.NewReader(keys))
+		menu := &menuWidget{options: []string{"a", "b", "c"}}
+		for {
+			k, err := readKey(in)
+			if err != nil {
+				t.Fatalf("%q: %v", keys, err)
+			}
+			if menu.step(k) {
+				break
+			}
+		}
+		if menu.selected != want {
+			t.Errorf("%q: got %d, want %d", keys, menu.selected, want)
 		}
 	}
-	p := newPrompter(strings.NewReader("\x03"), io.Discard)
-	if _, err := p.menu([]string{"a"}); err != errInterrupted {
-		t.Fatalf("got %v", err)
+	if k, _ := readKey(bufio.NewReader(strings.NewReader("\x03"))); !k.is("interrupt") {
+		t.Fatalf("got %+v", k)
+	}
+}
+
+func TestInputKeys(t *testing.T) {
+	// Typing, Cyrillic, cursor movement, deletion, and a pasted line break.
+	keys := "ab\x1b[Dя\x1b[3~\x1b[H\x7f>\x1b[F!\x1b[200~x\ry\x1b[201~\r"
+	in := bufio.NewReader(strings.NewReader(keys))
+	w := &inputWidget{}
+	for {
+		k, err := readKey(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.step(k) {
+			break
+		}
+	}
+	if got := string(w.text); got != ">aя!xy" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestWrapKeepsStyles(t *testing.T) {
+	line := parseANSI(paint(true, red, "красный текст") + " и обычный")
+	rows := wrap(line, 8)
+	if len(rows) != 3 || encode(rows[0], true) != "\x1b[31mкрасный\x1b[0m" {
+		t.Fatalf("%q", rows)
+	}
+	if got := encode(truncate(line, 5), false); got != "крас\x1b[2m…\x1b[0m" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestOutputDrawsLoginQR(t *testing.T) {
+	var lines []string
+	w := &lineWriter{line: func(l string) { lines = append(lines, l) }}
+	w.Write([]byte("first\r\nhttps://ya.ru/x"))
+	w.Write([]byte("\nrest"))
+	if len(lines) != 2 || lines[1] != "https://ya.ru/x" || !linkLine.MatchString(lines[1]) {
+		t.Fatalf("%q", lines)
 	}
 }
 

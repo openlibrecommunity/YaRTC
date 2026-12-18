@@ -50,18 +50,18 @@ func setConsoleFont(console windows.Handle, font consoleFont) bool {
 // installing it and returns a function that restores the previous one. It is
 // cosmetic, so failures are ignored. Windows Terminal and other emulators
 // choose their font themselves and are not affected.
-func loadFont() (restore func()) {
+func loadFont() (restore func(), loaded bool) {
 	restore = func() {}
 	name, _ := windows.UTF16PtrFromString("CONOUT$")
 	console, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
 	if err != nil {
-		return restore
+		return restore, false
 	}
 	old, ok := getConsoleFont(console)
 	if !ok {
 		windows.CloseHandle(console)
-		return restore
+		return restore, false
 	}
 
 	// A fixed name avoids piling up copies if Windows still holds the file when
@@ -70,7 +70,7 @@ func loadFont() (restore func()) {
 	if current, err := os.ReadFile(path); err != nil || !bytes.Equal(current, fontData) {
 		if err := os.WriteFile(path, fontData, 0600); err != nil {
 			windows.CloseHandle(console)
-			return restore
+			return restore, false
 		}
 	}
 	file, _ := windows.UTF16PtrFromString(path)
@@ -84,11 +84,15 @@ func loadFont() (restore func()) {
 		os.Remove(path)
 	}
 	if added == 0 {
-		return restore
+		return restore, false
 	}
 
 	font := consoleFont{size: old.size, height: max(old.height, 16), family: 54, weight: 400} // FF_MODERN, TrueType
 	copy(font.face[:len(font.face)-1], windows.StringToUTF16(fontName))
-	setConsoleFont(console, font)
-	return restore
+	if !setConsoleFont(console, font) {
+		return restore, false
+	}
+	// The console falls back to another face when it rejects the font.
+	now, ok := getConsoleFont(console)
+	return restore, ok && windows.UTF16ToString(now.face[:]) == fontName
 }
