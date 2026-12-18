@@ -1,7 +1,7 @@
 // Command installer interactively builds YaRTC and installs it on a Yandex
 // Station from scratch, over ADB or SSH.
 //
-//	go run ./installer [-adb path/to/adb] [-station ip:port]
+//	go run ./cmd/yartc-installer [-adb path/to/adb] [-station ip:port]
 package main
 
 import (
@@ -199,7 +199,7 @@ func (in *installer) adbOutput(ctx context.Context, args ...string) (string, err
 
 func (in *installer) build(ctx context.Context) error {
 	return in.ui.task("сборка пакета станции", func() error {
-		out, err := in.helper(ctx, []string{"go"}, "tool", "mage", "-d", "station", "package").CombinedOutput()
+		out, err := in.helper(ctx, []string{"go"}, "tool", "mage", "station:package").CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("mage: %w\n%s", err, strings.TrimSpace(string(out)))
 		}
@@ -267,7 +267,7 @@ func (in *installer) configure(ctx context.Context) error {
 }
 
 // findOAuthClient looks in private next to the installer and in the directories
-// above it: a binary started from installer/dist finds the one of the checkout.
+// above it: a binary started from dist finds the one of the checkout.
 func findOAuthClient(dir string) string {
 	for range 4 {
 		for _, name := range []string{"oauth-client.json", "quark.cfg"} {

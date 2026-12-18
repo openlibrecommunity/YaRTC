@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"yartc/internal/callapp"
 	"yartc/internal/proxy"
-	"yartc/station/dashboard"
+	"yartc/internal/dashboard"
 )
 
 func main() {

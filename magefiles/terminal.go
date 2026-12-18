@@ -12,14 +12,15 @@ import (
 	"time"
 )
 
-// Portable Windows Terminal (MIT). Update terminalDir in terminal_windows.go
+// Portable Windows Terminal (MIT). Update terminalDir in cmd/yartc-installer/terminal_windows.go
 // together with the version.
 const (
 	terminalVersion = "1.25.3131.0"
 	terminalSHA256  = "273d6f1502eca1b5bd95c43f5d4d7ec72cc503df340102f8659717e5bead3437"
 )
 
-// windowsTerminal returns the verified archive, downloading it only once.
+// windowsTerminal returns the verified archive, downloading it only once into
+// .cache.
 func windowsTerminal() ([]byte, error) {
 	name := "Microsoft.WindowsTerminal_" + terminalVersion + "_x64.zip"
 	path := filepath.Join(".cache", name)

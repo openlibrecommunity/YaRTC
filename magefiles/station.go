@@ -6,14 +6,16 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/magefile/mage/mg"
 	"github.com/magefile/mage/sh"
 	"yartc/internal/buildutil"
 )
 
-var Default = Build
+// Station builds the receiver that runs on the speaker.
+type Station mg.Namespace
 
 // Build cross-compiles the Mini 3 receiver for Linux ARMv7.
-func Build() error {
+func (Station) Build() error {
 	if err := os.MkdirAll("dist", 0755); err != nil {
 		return err
 	}
@@ -24,18 +26,19 @@ func Build() error {
 }
 
 // Package builds and packs the receiver with yam-publish.
-func Package() error {
-	if err := Build(); err != nil {
-		return err
-	}
+func (Station) Package() error {
+	mg.Deps(Station.Build)
 	publisher, err := yamPublisher()
 	if err != nil {
 		return err
 	}
-	out := filepath.Join("dist", "YARTC-station.yampkg")
-	if err := sh.RunV(publisher, "pack", "--source", "yam", "--platform", "bergamot",
-		"--profiles", filepath.Join("yam", "platforms"), "--output", out); err != nil {
+	yam := filepath.Join("packaging", "yam")
+	if err := sh.RunV(publisher, "pack", "--source", yam, "--platform", "bergamot",
+		"--profiles", filepath.Join(yam, "platforms"), "--output", stationPackage); err != nil {
 		return err
 	}
-	return buildutil.WriteChecksum(out)
+	return buildutil.WriteChecksum(stationPackage)
 }
+
+// stationPackage is where Station.Package writes the package.
+var stationPackage = filepath.Join("dist", "YARTC-station.yampkg")

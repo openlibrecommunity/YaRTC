@@ -25,15 +25,15 @@ jobs:
         run: go test -v ./...
 
       - name: build and package station
-        run: go tool mage -d station package
+        run: go tool mage station:package
 
       - uses: actions/upload-artifact@v4
         with:
           name: yartc-station
           path: |
-            station/dist/YARTC-station.yampkg
-            station/dist/YARTC-station.yampkg.sha256
-            station/dist/yartc-station-armv7
+            dist/YARTC-station.yampkg
+            dist/YARTC-station.yampkg.sha256
+            dist/yartc-station-armv7
 
   installer:
     name: installer (windows, linux)
@@ -46,14 +46,14 @@ jobs:
           go-version-file: go.mod
 
       - name: build installers
-        run: go tool mage -d installer build
+        run: go tool mage installer:build
 
       # Runs outside the repository and without Go up to the station prompt,
       # where the input ends. This proves that the embedded helpers work.
       - name: smoke test linux binary
         run: |
           template="$PWD/internal/cloudsdk/default_template.json"
-          installer="$PWD/installer/dist/YARTC-installer-linux-amd64"
+          installer="$PWD/dist/YARTC-installer-linux-amd64"
           mkdir -p "$RUNNER_TEMP/smoke/private" && cd "$RUNNER_TEMP/smoke"
           echo '{}' > private/dashboard-setup.json
           echo '{}' > private/exit.json
@@ -63,7 +63,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: yartc-installer
-          path: installer/dist/*
+          path: |
+            dist/YARTC-installer-*
+            dist/JetBrainsMono-OFL.txt
           if-no-files-found: error
 
   installer-windows:
@@ -77,7 +79,7 @@ jobs:
           go-version-file: go.mod
 
       - name: test
-        run: go test -v ./installer
+        run: go test -v ./cmd/yartc-installer
 
   client:
     name: client (android)
@@ -124,14 +126,14 @@ jobs:
           KOTLIN_HOME: ${{ runner.temp }}/yartc-tools/kotlinc
           ZXING_JAR: ${{ runner.temp }}/yartc-tools/core-3.5.3.jar
           YARTC_SIGNING_DIR: ${{ runner.temp }}/signing
-        run: go tool mage -d phone/android build
+        run: go tool mage android:build
 
       - uses: actions/upload-artifact@v4
         with:
           name: yartc-android
           path: |
-            phone/android/dist/YARTC-android-arm64.apk
-            phone/android/dist/YARTC-android-arm64.apk.sha256
+            dist/YARTC-android-arm64.apk
+            dist/YARTC-android-arm64.apk.sha256
 
   release:
     name: release

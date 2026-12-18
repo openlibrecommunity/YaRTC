@@ -15,14 +15,14 @@ VPN over a Yandex Station.
 The interactive installer does everything below, over ADB or SSH. Take `YARTC-installer-*` from the releases (no Go needed), or run it from the repository:
 
 ```sh
-go run ./installer -station 192.168.1.10:5555
-go tool mage -d installer build   # self-contained Windows and Linux binaries in installer/dist
+go run ./cmd/yartc-installer -station 192.168.1.10:5555
+go tool mage installer:build   # self-contained Windows and Linux binaries in dist
 ```
 
 It keeps account tokens in `private/` inside the current directory. Manual installation:
 
 ```sh
-go tool mage -d station package
+go tool mage station:package
 ```
 
 The `package` target downloads `yam-publish` from [YAM 0.2.5](https://github.com/nyakokitsu/yam/releases/tag/yam-v0.2.5) for the build host and verifies its SHA-256 checksum. Set `YAM_PUBLISH` to use a local executable instead.
@@ -30,10 +30,10 @@ The `package` target downloads `yam-publish` from [YAM 0.2.5](https://github.com
 Generate `dashboard-setup.json` and `exit.json` (uses built-in anonymized cloud template by default, or pass `-cloud cloud.json`):
 
 ```sh
-go run ./station/cmd/yartc-prepare -out private -oauth-client oauth-client.json
+go run ./cmd/yartc-prepare -out private -oauth-client oauth-client.json
 ```
 
-Copy station/dist/YARTC-station.yampkg to the speaker, also copy exit.json and dashboard-setup.json files to the speaker.
+Copy dist/YARTC-station.yampkg to the speaker, also copy exit.json and dashboard-setup.json files to the speaker.
 
 Run as root from the directory with the package:
 
@@ -52,15 +52,32 @@ export ANDROID_HOME=/path/to/android-sdk
 export KOTLIN_HOME=/path/to/kotlinc
 export ZXING_JAR=/path/to/core-3.5.3.jar
 export YARTC_SIGNING_DIR=/path/to/private/signing
-go tool mage -d phone/android build
-adb install -r phone/android/dist/YARTC-android-arm64.apk
+go tool mage android:build
+adb install -r dist/YARTC-android-arm64.apk
 ```
 
 Pull or push `cloud.json` over ADB through the Android app:
 
 ```sh
-go run ./phone/cmd/yartc-cloud pull --out cloud.json
-go run ./phone/cmd/yartc-cloud push cloud.json
+go run ./cmd/yartc-cloud pull --out cloud.json
+go run ./cmd/yartc-cloud push cloud.json
+```
+
+## layout
+
+```text
+cmd/
+  yartc-station/     receiver that runs on the speaker
+  yartc-prepare/     generates dashboard-setup.json and exit.json
+  yartc-installer/   interactive installer (ADB or SSH)
+  yartc-cloud/       pulls and pushes cloud.json through the Android app
+  yartc-android/     Go core of the Android client
+internal/            shared Go packages (SIP, media, proxy, dashboard, ...)
+clients/android/     Android client sources
+packaging/yam/       YAM package description for the station
+magefiles/           build targets: go tool mage -l
+assets/              images used by this readme
+dist/                build output (not tracked)
 ```
 
 ## verified on

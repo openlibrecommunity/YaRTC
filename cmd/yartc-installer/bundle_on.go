@@ -7,7 +7,7 @@ import (
 	"io/fs"
 )
 
-// The directory is filled by "go tool mage -d installer build".
+// The directory is filled by "go tool mage installer:build".
 //
 //go:embed bundle
 var bundleFiles embed.FS

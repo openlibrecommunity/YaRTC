@@ -13,14 +13,19 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/magefile/mage/mg"
 	"github.com/magefile/mage/sh"
 	"yartc/internal/buildutil"
 )
 
-var Default = Build
+// Android builds the phone client.
+type Android mg.Namespace
+
+// androidDir holds the client sources, manifest and resources.
+var androidDir = filepath.Join("clients", "android")
 
 // Build creates a debug-signed Android arm64 APK.
-func Build() error {
+func (Android) Build() error {
 	sdk := os.Getenv("ANDROID_HOME")
 	if sdk == "" {
 		sdk = os.Getenv("ANDROID_SDK_ROOT")
@@ -55,7 +60,7 @@ func Build() error {
 	core := filepath.Join(work, "libyartc.so")
 	if err := sh.RunWithV(map[string]string{
 		"GOOS": "android", "GOARCH": "arm64", "CGO_ENABLED": "0",
-	}, "go", "build", "-trimpath", "-ldflags=-checklinkname=0 -s -w", "-o", core, "../cmd/yartc"); err != nil {
+	}, "go", "build", "-trimpath", "-ldflags=-checklinkname=0 -s -w", "-o", core, "./cmd/yartc-android"); err != nil {
 		return err
 	}
 	classes, dex := filepath.Join(work, "classes"), filepath.Join(work, "dex")
@@ -70,7 +75,7 @@ func Build() error {
 		"org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect", "-classpath",
 		strings.Join([]string{platform, stdlib, zxing}, string(os.PathListSeparator)),
 		"-jvm-target", "1.8", "-Xlambdas=class", "-Xsam-conversions=class", "-d", classes}
-	if err := walkFiles("src", ".kt", func(path string) error {
+	if err := walkFiles(filepath.Join(androidDir, "src"), ".kt", func(path string) error {
 		args = append(args, path)
 		return nil
 	}); err != nil {
@@ -92,18 +97,18 @@ func Build() error {
 		return err
 	}
 	if err := sh.RunV(java, "-Xmx768m", "-cp", filepath.Join(tools, "lib", "d8.jar"), "com.android.tools.r8.R8",
-		"--release", "--min-api", "29", "--lib", platform, "--pg-conf", "r8.pro", "--output", dex,
+		"--release", "--min-api", "29", "--lib", platform, "--pg-conf", filepath.Join(androidDir, "r8.pro"), "--output", dex,
 		classjar, stdlib, annotations, zxing); err != nil {
 		return err
 	}
 
 	aapt := filepath.Join(tools, executable("aapt2"))
 	resources := filepath.Join(work, "resources.zip")
-	if err := sh.RunV(aapt, "compile", "--dir", "res", "-o", resources); err != nil {
+	if err := sh.RunV(aapt, "compile", "--dir", filepath.Join(androidDir, "res"), "-o", resources); err != nil {
 		return err
 	}
 	manifest := filepath.Join(work, "manifest.apk")
-	if err := sh.RunV(aapt, "link", "-I", platform, "--manifest", "AndroidManifest.xml",
+	if err := sh.RunV(aapt, "link", "-I", platform, "--manifest", filepath.Join(androidDir, "AndroidManifest.xml"),
 		"--min-sdk-version", "29", "--target-sdk-version", "34", "-o", manifest, resources); err != nil {
 		return err
 	}

@@ -38,9 +38,9 @@ func findTools(files fs.FS) (tools, func(), error) {
 	}
 	return tools{
 		dir:     root,
-		pkg:     filepath.Join(root, "station", "dist", packageFile),
-		prepare: []string{"go", "run", "./station/cmd/yartc-prepare"},
-		cloud:   []string{"go", "run", "./phone/cmd/yartc-cloud"},
+		pkg:     filepath.Join(root, "dist", packageFile),
+		prepare: []string{"go", "run", "./cmd/yartc-prepare"},
+		cloud:   []string{"go", "run", "./cmd/yartc-cloud"},
 	}, func() {}, nil
 }
 

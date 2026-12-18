@@ -177,7 +177,7 @@ func TestSSHRemote(t *testing.T) {
 }
 
 func TestCloudFromFile(t *testing.T) {
-	root, err := filepath.Abs("..")
+	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestCloudFromFile(t *testing.T) {
 	good := filepath.Join(root, "internal", "cloudsdk", "default_template.json")
 	// Missing and invalid files return to the menu instead of aborting.
 	answers := "2\n" + filepath.Join(dir, "none") + "\n2\n" + bad + "\n2\n\"" + good + "\"\n"
-	in := &installer{tools: tools{dir: root, cloud: []string{"go", "run", "./phone/cmd/yartc-cloud"}}, private: private, ui: newPrompter(strings.NewReader(answers), io.Discard)}
+	in := &installer{tools: tools{dir: root, cloud: []string{"go", "run", "./cmd/yartc-cloud"}}, private: private, ui: newPrompter(strings.NewReader(answers), io.Discard)}
 	if err := in.phoneCloud(context.Background()); err != nil {
 		t.Fatal(err)
 	}

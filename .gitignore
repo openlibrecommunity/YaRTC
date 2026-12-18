@@ -8,8 +8,8 @@
 .env.*
 !.env.example
 /private/
-/installer/bundle/
-/installer/.cache/
+/cmd/yartc-installer/bundle/
+/.cache/
 /local-data/
 /work/
 /memory.md
@@ -26,8 +26,6 @@
 *.dex
 **/__pycache__/
 *.pyc
-/station/yartc-station-armv7
-/station/yartc-station-arm64
 .idea/
 .vscode/
 .DS_Store
