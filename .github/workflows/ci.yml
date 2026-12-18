@@ -96,35 +96,25 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: ensure android sdk 34
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: ensure android sdk 36 and an ndk
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" \
-            "platforms;android-34" "build-tools;34.0.0" >/dev/null
+            "platforms;android-36" "build-tools;36.1.0" "ndk;30.0.16248370" >/dev/null
+          echo "ANDROID_NDK_HOME=$SDK/ndk/30.0.16248370" >> "$GITHUB_ENV"
 
-      - name: cache kotlin and zxing
-        id: tools-cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/yartc-tools
-          key: yartc-android-tools-kotlin-2.1.21-zxing-3.5.3
-
-      - name: download kotlin and zxing
-        if: steps.tools-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "${{ runner.temp }}/yartc-tools"
-          curl -fsSL -o "${{ runner.temp }}/kotlinc.zip" \
-            "https://github.com/JetBrains/kotlin/releases/download/v2.1.21/kotlin-compiler-2.1.21.zip"
-          echo "1ba08a8b45da99339a0601134cc037b54cf85e9bc0edbe76dcbd27c2d684a977  ${{ runner.temp }}/kotlinc.zip" | sha256sum -c -
-          unzip -q -o "${{ runner.temp }}/kotlinc.zip" -d "${{ runner.temp }}/yartc-tools"
-          curl -fsSL -o "${{ runner.temp }}/yartc-tools/core-3.5.3.jar" \
-            "https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar"
-          echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  ${{ runner.temp }}/yartc-tools/core-3.5.3.jar" | sha256sum -c -
+      - name: analyze flutter app
+        working-directory: clients/mobile
+        run: flutter analyze
 
       - name: build android apk
         env:
-          KOTLIN_HOME: ${{ runner.temp }}/yartc-tools/kotlinc
-          ZXING_JAR: ${{ runner.temp }}/yartc-tools/core-3.5.3.jar
           YARTC_SIGNING_DIR: ${{ runner.temp }}/signing
         run: go tool mage android:build
 

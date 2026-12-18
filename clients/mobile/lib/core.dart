@@ -1,0 +1,327 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// State of the tunnel as the Android service reports it.
+class ConnState {
+  const ConnState({
+    this.running = false,
+    this.connected = false,
+    this.status = 'Отключено',
+    this.since = 0,
+    this.mode = 'vpn',
+    this.activeId = '',
+    this.exitIp = '',
+  });
+
+  factory ConnState.fromMap(Map<Object?, Object?> m) => ConnState(
+    running: m['running'] as bool? ?? false,
+    connected: m['connected'] as bool? ?? false,
+    status: m['status'] as String? ?? '',
+    since: (m['since'] as num?)?.toInt() ?? 0,
+    mode: m['mode'] as String? ?? 'vpn',
+    activeId: m['activeId'] as String? ?? '',
+    exitIp: m['exitIp'] as String? ?? '',
+  );
+
+  final bool running;
+  final bool connected;
+  final String status;
+
+  /// Milliseconds since the epoch when the tunnel came up, 0 while it is down.
+  final int since;
+  final String mode;
+  final String activeId;
+  final String exitIp;
+
+  bool get connecting => running && !connected;
+  bool get proxy => mode == 'proxy';
+}
+
+class Station {
+  const Station(this.id, this.label, this.exitIp, this.speaker, this.url);
+
+  factory Station.fromMap(Map<Object?, Object?> m) => Station(
+    m['id'] as String? ?? '',
+    m['label'] as String? ?? 'Колонка',
+    m['exitIp'] as String? ?? '',
+    m['speaker'] as String? ?? '',
+    m['url'] as String? ?? '',
+  );
+
+  final String id;
+  final String label;
+  final String exitIp;
+  final String speaker;
+  final String url;
+}
+
+class Account {
+  const Account(this.login, this.displayName, this.hasPlus, this.avatar, this.cloudSent);
+
+  factory Account.fromMap(Map<Object?, Object?> m) => Account(
+    m['login'] as String? ?? '',
+    m['displayName'] as String? ?? 'Аккаунт',
+    m['hasPlus'] as bool? ?? false,
+    m['avatar'] as String?,
+    m['cloudSent'] as bool? ?? false,
+  );
+
+  final String login;
+  final String displayName;
+  final bool hasPlus;
+  final String? avatar;
+  final bool cloudSent;
+}
+
+class Settings {
+  const Settings({
+    this.mode = 'vpn',
+    this.socksPort = 1088,
+    this.bypassLan = true,
+    this.perAppMode = 'all',
+    this.perAppPackages = const {},
+    this.keepLog = false,
+  });
+
+  factory Settings.fromMap(Map<Object?, Object?> m) => Settings(
+    mode: m['mode'] as String? ?? 'vpn',
+    socksPort: (m['socksPort'] as num?)?.toInt() ?? 1088,
+    bypassLan: m['bypassLan'] as bool? ?? true,
+    perAppMode: m['perAppMode'] as String? ?? 'all',
+    perAppPackages: {...?(m['perAppPackages'] as List?)?.cast<String>()},
+    keepLog: m['keepLog'] as bool? ?? false,
+  );
+
+  final String mode;
+  final int socksPort;
+  final bool bypassLan;
+  final String perAppMode;
+  final Set<String> perAppPackages;
+  final bool keepLog;
+}
+
+class LogLine {
+  const LogLine(this.time, this.level, this.message);
+  final String time;
+  final String level;
+  final String message;
+}
+
+class AppInfo {
+  const AppInfo(this.package, this.label, this.icon);
+  final String package;
+  final String label;
+  final Uint8List? icon;
+}
+
+class Release {
+  const Release(this.version, this.url, this.notes);
+  final String version;
+  final String url;
+  final String notes;
+}
+
+/// The Android side of the app: the tunnel service, stored stations, the
+/// Yandex account and settings. One instance lives for the whole app.
+class Core extends ChangeNotifier {
+  Core() {
+    _events.receiveBroadcastStream().listen(_onEvent);
+    refresh();
+  }
+
+  static const _methods = MethodChannel('yartc/core');
+  static const _events = EventChannel('yartc/events');
+
+  ConnState state = const ConnState();
+  List<Station> stations = const [];
+  String activeStation = '';
+  Account? account;
+  Settings settings = const Settings();
+  String version = '';
+  bool loaded = false;
+
+  final _pairLinks = StreamController<String>.broadcast();
+  final _toasts = StreamController<String>.broadcast();
+
+  /// yartc://pair links opened from the station's QR code.
+  Stream<String> get pairLinks => _pairLinks.stream;
+
+  /// Messages from Android that the UI should show.
+  Stream<String> get toasts => _toasts.stream;
+
+  Station? get active {
+    for (final s in stations) {
+      if (s.id == activeStation) return s;
+    }
+    return stations.isEmpty ? null : stations.first;
+  }
+
+  void _onEvent(Object? raw) {
+    final event = raw as Map<Object?, Object?>;
+    switch (event['type']) {
+      case 'state':
+        final next = ConnState.fromMap(event['data'] as Map<Object?, Object?>);
+        final ipChanged = next.exitIp != state.exitIp;
+        state = next;
+        notifyListeners();
+        if (ipChanged) _loadStations();
+      case 'pair':
+        _pairLinks.add(event['data'] as String);
+      case 'toast':
+        _toasts.add(event['data'] as String);
+    }
+  }
+
+  Future<T?> _call<T>(String method, [Map<String, Object?>? args]) => _methods.invokeMethod<T>(method, args);
+
+  Future<void> refresh() async {
+    await Future.wait([_loadStations(), _loadAccount(), _loadSettings()]);
+    version = await _call<String>('version') ?? '';
+    loaded = true;
+    notifyListeners();
+  }
+
+  Future<void> _loadStations() async {
+    final m = await _call<Map<Object?, Object?>>('profiles') ?? const {};
+    stations = [for (final i in (m['items'] as List? ?? const [])) Station.fromMap(i as Map<Object?, Object?>)];
+    activeStation = m['active'] as String? ?? '';
+    notifyListeners();
+  }
+
+  Future<void> _loadAccount() async {
+    final m = await _call<Map<Object?, Object?>>('account');
+    account = m == null ? null : Account.fromMap(m);
+    notifyListeners();
+  }
+
+  Future<void> _loadSettings() async {
+    settings = Settings.fromMap(await _call<Map<Object?, Object?>>('settings') ?? const {});
+    notifyListeners();
+  }
+
+  // Connection
+
+  /// Starts the tunnel. Returns false when Android first asks for VPN consent;
+  /// the service then starts once the user agrees.
+  Future<bool> connect() async => await _call<bool>('connect') ?? false;
+
+  Future<void> disconnect() => _call('disconnect');
+
+  Future<void> toggle() => state.running ? disconnect() : connect();
+
+  Future<List<LogLine>> logs() async {
+    final list = await _call<List<Object?>>('logs') ?? const [];
+    return [
+      for (final e in list.cast<Map<Object?, Object?>>())
+        LogLine(e['time'] as String, e['level'] as String, e['message'] as String),
+    ];
+  }
+
+  Future<void> clearLogs() => _call('clearLogs');
+
+  // Stations
+
+  Future<void> select(String id) async {
+    await _call('setActive', {'id': id});
+    await _loadStations();
+  }
+
+  Future<void> rename(String id, String label) async {
+    await _call('rename', {'id': id, 'label': label});
+    await _loadStations();
+  }
+
+  Future<void> setSpeaker(String id, String speaker) async {
+    await _call('setSpeaker', {'id': id, 'speaker': speaker});
+    await _loadStations();
+  }
+
+  Future<void> remove(String id) async {
+    await _call('removeProfile', {'id': id});
+    await _loadStations();
+  }
+
+  /// Checks a pairing link with the station; returns whether the account is
+  /// already signed in, so that [pairFinish] can run right away.
+  Future<bool> pairPrepare(String link) async {
+    final m = await _call<Map<Object?, Object?>>('pairPrepare', {'link': link}) ?? const {};
+    return m['loggedIn'] as bool? ?? false;
+  }
+
+  /// Claims the station with the account's token; returns its name.
+  Future<String> pairFinish() async {
+    final label = await _call<String>('pairFinish') ?? 'Колонка';
+    await refresh();
+    return label;
+  }
+
+  /// Opens the file picker and imports a station config or cloud.json.
+  /// Returns a message, or null if the user picked nothing.
+  Future<String?> importFile() async {
+    final message = await _call<String>('pickFile');
+    if (message != null) await refresh();
+    return message;
+  }
+
+  Future<String> exportCloud() async {
+    final path = await _call<String>('exportCloud') ?? '';
+    await _loadAccount();
+    return path;
+  }
+
+  // Account
+
+  Future<String> loginStart() async => await _call<String>('loginStart') ?? '';
+
+  Future<bool> loginPoll() async => await _call<bool>('loginPoll') ?? false;
+
+  Future<void> loginCancel() => _call('loginCancel');
+
+  Future<void> logout() async {
+    await _call('logout');
+    await _loadAccount();
+  }
+
+  // Settings
+
+  Future<void> set(String key, Object value) async {
+    settings = Settings.fromMap(
+      await _call<Map<Object?, Object?>>('setSetting', {'key': key, 'value': value}) ?? const {},
+    );
+    notifyListeners();
+  }
+
+  Future<List<AppInfo>> apps() async {
+    final list = await _call<List<Object?>>('apps') ?? const [];
+    return [
+      for (final e in list.cast<Map<Object?, Object?>>())
+        AppInfo(e['package'] as String, e['label'] as String, e['icon'] as Uint8List?),
+    ];
+  }
+
+  // Misc
+
+  Future<Release?> checkUpdate() async {
+    final m = await _call<Map<Object?, Object?>>('checkUpdate');
+    if (m == null) return null;
+    return Release(m['version'] as String, m['url'] as String, m['notes'] as String? ?? '');
+  }
+
+  Future<bool> openUrl(String url) async => await _call<bool>('openUrl', {'url': url}) ?? false;
+
+  /// QR modules of [text] as rows of booleans (true is dark), from the Go core.
+  Future<List<List<bool>>> qr(String text) async {
+    final rows = (await _call<String>('qr', {'text': text}) ?? '').split('\n');
+    return [
+      for (final r in rows) [for (final c in r.codeUnits) c == 0x31],
+    ];
+  }
+}
+
+/// The message of an error from the platform side, for a snackbar.
+String errorText(Object e) {
+  if (e is PlatformException) return e.message ?? e.code;
+  return e.toString();
+}

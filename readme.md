@@ -6,7 +6,7 @@ VPN over a Yandex Station.
 
 <a href="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru-h&notitle"><img src="https://count.owenewans.org/openlibrecommunity/YaRTC?theme=moebooru&notitle" alt="repository views"></a>
 
-`go` `kotlin` `android`
+`go` `flutter` `android`
 
 </div>
 
@@ -45,16 +45,16 @@ Run as root from the directory with the package:
 
 ### android
 
-Android 10+ on arm64, use Go 1.27.3+, JDK 21, SDK Platform 34, Build Tools 34.0.0, Kotlin 2.4.21, ZXing Core 3.5.3:
+The client is a Flutter app (Material 3) over a Go core: the call and the tunnel run in the app process, bound with gomobile from [mobile](mobile). Android 10+ on arm64. Build with Go 1.27.3+, JDK 21, Flutter 3.50+, Android SDK Platform 36 and an NDK:
 
 ```sh
-export ANDROID_HOME=/path/to/android-sdk
-export KOTLIN_HOME=/path/to/kotlinc
-export ZXING_JAR=/path/to/core-3.5.3.jar
-export YARTC_SIGNING_DIR=/path/to/private/signing
-go tool mage android:build
+export ANDROID_HOME=/path/to/android-sdk          # with ndk/<version> inside, or set ANDROID_NDK_HOME
+export YARTC_SIGNING_DIR=/path/to/private/signing  # optional, default private/signing
+go tool mage android:build                         # gomobile bind, then flutter build apk
 adb install -r dist/YARTC-android-arm64.apk
 ```
+
+Keep the keystore in `YARTC_SIGNING_DIR`: installed apps only update in place from APKs signed with the same key. `go tool mage android:core` rebuilds only the Go AAR, for working on the app with `flutter run` in [clients/mobile](clients/mobile).
 
 Pull or push `cloud.json` over ADB through the Android app:
 
@@ -71,9 +71,9 @@ cmd/
   yartc-prepare/     generates dashboard-setup.json and exit.json
   yartc-installer/   interactive installer (ADB or SSH)
   yartc-cloud/       pulls and pushes cloud.json through the Android app
-  yartc-android/     Go core of the Android client
 internal/            shared Go packages (SIP, media, proxy, dashboard, ...)
-clients/android/     Android client sources
+mobile/              Go core of the Android app (gomobile)
+clients/mobile/      Flutter app and its Android host
 packaging/yam/       YAM package description for the station
 magefiles/           build targets: go tool mage -l
 assets/              images used by this readme

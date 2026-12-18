@@ -1,0 +1,137 @@
+// Renders the main screens against a fake Android side. Run
+//   flutter test --update-goldens
+// to refresh the screenshots in test/goldens after a design change.
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:yartc/core.dart';
+import 'package:yartc/main.dart';
+
+const core = MethodChannel('yartc/core');
+const events = MethodChannel('yartc/events');
+
+Map<String, Object?> state = {};
+
+Future<void> loadFonts() async {
+  final dir = '${Platform.environment['FLUTTER_ROOT'] ?? ''}/bin/cache/artifacts/material_fonts';
+  Future<void> load(String family, List<String> files) async {
+    final loader = FontLoader(family);
+    for (final f in files) {
+      final file = File('$dir/$f');
+      if (file.existsSync()) loader.addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+    }
+    await loader.load();
+  }
+
+  await load('Roboto', ['roboto-regular.ttf', 'roboto-medium.ttf', 'roboto-bold.ttf']);
+  await load('MaterialIcons', ['materialicons-regular.otf']);
+}
+
+void fakeAndroid(WidgetTester tester, {bool stations = true}) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(core, (call) async {
+    switch (call.method) {
+      case 'state':
+        return state;
+      case 'profiles':
+        return {
+          'active': stations ? 'a' : '',
+          'items': stations
+              ? [
+                  {'id': 'a', 'label': 'Мини 3 на кухне', 'exitIp': '95.108.0.17', 'speaker': '', 'url': ''},
+                  {'id': 'b', 'label': 'Лайт у родителей', 'exitIp': '', 'speaker': 'Станция Лайт', 'url': ''},
+                ]
+              : [],
+        };
+      case 'account':
+        return {'login': 'owner', 'displayName': 'Владелец', 'hasPlus': true, 'avatar': null, 'cloudSent': true};
+      case 'settings':
+        return {
+          'mode': 'vpn',
+          'socksPort': 1088,
+          'bypassLan': true,
+          'perAppMode': 'exclude',
+          'perAppPackages': ['com.bank'],
+          'keepLog': false,
+        };
+      case 'version':
+        return '0.1.0';
+      case 'checkUpdate':
+        return null;
+    }
+    return null;
+  });
+  // The event stream: send the current state once it is listened to.
+  messenger.setMockMethodCallHandler(events, (call) async {
+    if (call.method == 'listen') {
+      await messenger.handlePlatformMessage(
+        'yartc/events',
+        const StandardMethodCodec().encodeSuccessEnvelope({'type': 'state', 'data': state}),
+        (_) {},
+      );
+    }
+    return null;
+  });
+}
+
+Future<void> shoot(WidgetTester tester, String name, {Brightness brightness = Brightness.dark, int tab = 0}) async {
+  tester.view.physicalSize = const Size(1080, 2340);
+  tester.view.devicePixelRatio = 2.75;
+  tester.platformDispatcher.platformBrightnessTestValue = brightness;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(YartcApp(core: Core()));
+  await tester.pump(const Duration(milliseconds: 500));
+  if (tab > 0) {
+    await tester.tap(find.byType(NavigationDestination).at(tab));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+  await expectLater(find.byType(YartcApp), matchesGoldenFile('goldens/$name.png'));
+  // Unmount, so that no periodic timer outlives the test.
+  await tester.pumpWidget(const SizedBox());
+}
+
+void main() {
+  setUpAll(loadFonts);
+
+  testWidgets('home, connected, dark', (tester) async {
+    state = {
+      'running': true,
+      'connected': true,
+      'status': 'Подключено',
+      'since': DateTime.now().millisecondsSinceEpoch - 754000,
+      'mode': 'vpn',
+      'activeId': 'a',
+      'exitIp': '95.108.0.17',
+    };
+    fakeAndroid(tester);
+    await shoot(tester, 'home_connected_dark');
+  });
+
+  testWidgets('home, disconnected, light', (tester) async {
+    state = {'running': false, 'connected': false, 'status': 'Отключено', 'since': 0, 'mode': 'vpn'};
+    fakeAndroid(tester);
+    await shoot(tester, 'home_disconnected_light', brightness: Brightness.light);
+  });
+
+  testWidgets('onboarding', (tester) async {
+    state = {'running': false, 'connected': false, 'status': 'Отключено'};
+    fakeAndroid(tester, stations: false);
+    await shoot(tester, 'onboarding_dark');
+  });
+
+  testWidgets('stations', (tester) async {
+    state = {'running': false, 'connected': false, 'status': 'Отключено'};
+    fakeAndroid(tester);
+    await shoot(tester, 'stations_dark', tab: 1);
+  });
+
+  testWidgets('settings', (tester) async {
+    state = {'running': false, 'connected': false, 'status': 'Отключено'};
+    fakeAndroid(tester);
+    await shoot(tester, 'settings_light', brightness: Brightness.light, tab: 2);
+  });
+}
