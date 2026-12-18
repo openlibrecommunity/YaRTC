@@ -4,7 +4,6 @@ import android.app.*
 import android.content.*
 import android.net.*
 import android.os.*
-import android.graphics.drawable.Icon
 import cc.schizoware.alicertc.core.mobile.Listener
 import cc.schizoware.alicertc.core.mobile.Mobile
 import org.json.JSONObject
@@ -38,6 +37,8 @@ class ConnectionService : VpnService() {
   @Volatile var activeProfileId = ""
   @Volatile var activeMode = SettingsStore.MODE_VPN
   @Volatile var exitIp = ""
+  /** Exit location of the running tunnel, null until looked up. */
+  @Volatile var geo: Geo? = null
 
   private const val MAX_LOGS = 400
   private val history = ArrayDeque<LogEntry>()
@@ -69,22 +70,37 @@ class ConnectionService : VpnService() {
  }
 
  private fun notification(text: String): Notification {
-  val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-  val stop = PendingIntent.getService(this, 1, Intent(this, ConnectionService::class.java).setAction(STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-  return Notification.Builder(this, channel)
-   .setSmallIcon(R.drawable.ic_launcher_mono)
-   .setContentTitle(stationTitle)
-   .setContentText(text)
-   .setContentIntent(open)
-   .setOngoing(true)
-   .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_launcher_mono), "Отключить", stop).build())
-   .build()
+  val phase = when {
+   connected -> StatusNotification.Phase.SECURED
+   status.startsWith("Переподключение") -> StatusNotification.Phase.RECONNECTING
+   else -> StatusNotification.Phase.CONNECTING
+  }
+  return StatusNotification.build(
+   this, channel,
+   StatusNotification.Snapshot(
+    phase = phase,
+    status = text,
+    station = stationTitle,
+    proxy = activeMode == SettingsStore.MODE_PROXY,
+    socksPort = SettingsStore.socksPort(this),
+    since = since,
+    geo = geo,
+   ),
+  )
  }
 
- private fun broadcast() = sendBroadcast(Intent(UPDATE).setPackage(packageName))
+ private fun renotify() {
+  if (running) (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(notice, notification(status))
+ }
+
+ private fun broadcast() {
+  sendBroadcast(Intent(UPDATE).setPackage(packageName))
+  StatusTileService.refresh(this)
+ }
 
  private fun state(text: String, ready: Boolean = false, level: String = "INFO") {
   status = text
+  if (!ready) geo = null
   connected = ready
   if (ready && since == 0L) since = System.currentTimeMillis()
   if (!ready) since = 0L
@@ -115,6 +131,7 @@ class ConnectionService : VpnService() {
   activeProfileId = profile?.id ?: ""
   activeMode = mode
   exitIp = profile?.exitIp ?: ""
+  geo = null
   wanted = true
   running = true
   since = 0
@@ -170,7 +187,7 @@ class ConnectionService : VpnService() {
     line == "OWN_CALL_ESTABLISHED" -> state("Проверяю защищённый канал…")
     line.startsWith("SOCKS_PROXY_READY ") -> {
      state(if (mode == SettingsStore.MODE_PROXY) "PROXY активен (127.0.0.1:$port)" else "Подключено", true)
-     resolveExitIpAsync()
+     resolveGeoAsync(port)
     }
     line == "CALL_RECONNECTING" || line == "CALL_CLOSED" -> state("Переподключение…", false, "WARN")
     else -> broadcast()
@@ -185,6 +202,7 @@ class ConnectionService : VpnService() {
   running = false
   connected = false
   since = 0
+  geo = null
   if (wake.isHeld) wake.release()
   status = if (failed) "Соединение прервано" else "Отключено"
   if (!SettingsStore.keepLogAfterDisconnect(this)) clearLogs() else appendLog("INFO", "Отключено")
@@ -193,20 +211,27 @@ class ConnectionService : VpnService() {
   stopSelf()
  }
 
- private fun resolveExitIpAsync() {
+ /**
+  * Finds the exit country and city through the core's SOCKS5 port (ipinfo.io,
+  * then ipwho.is), falling back to the bare IP from api.ipify.org.
+  */
+ private fun resolveGeoAsync(port: Int) {
   val pid = activeProfileId
   Thread({
-   try {
-    val ip = Pairing.detectExitIp(this)
-    if (ip.isNotBlank()) {
-     exitIp = ip
-     if (pid.isNotEmpty()) ProfileStore.updateExitIp(this, pid, ip)
-     appendLog("INFO", "Выходной IP: $ip")
-     broadcast()
-    }
-   } catch (_: Exception) {
+   val found = try {
+    Geo.lookup(port)
+   } catch (e: Exception) {
+    appendLog("WARN", "Геолокация недоступна: ${e.message}")
+    try { Geo(Mobile.exitIP(port.toLong())) } catch (_: Exception) { null }
    }
-  }, "yartc-ip").start()
+   if (found == null || found.ip.isBlank() || !connected) return@Thread
+   geo = found
+   exitIp = found.ip
+   if (pid.isNotEmpty()) ProfileStore.updateExitIp(this, pid, found.ip)
+   appendLog("INFO", "Выход: ${found.place()} (${found.ip})")
+   renotify()
+   broadcast()
+  }, "yartc-geo").start()
  }
 
  private fun establish(): ParcelFileDescriptor {

@@ -295,6 +295,7 @@ class MainActivity : FlutterActivity() {
   "mode" to if (ConnectionService.running) ConnectionService.activeMode else SettingsStore.mode(this),
   "activeId" to ConnectionService.activeProfileId,
   "exitIp" to ConnectionService.exitIp,
+  "geo" to ConnectionService.geo?.toMap(),
  )
 
  private fun profilesMap(): Map<String, Any?> {

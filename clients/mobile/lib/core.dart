@@ -3,6 +3,38 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// Where the tunnel exits, as ipinfo.io or ipwho.is see it through the core.
+class GeoInfo {
+  const GeoInfo({required this.ip, this.country = '', this.countryCode = '', this.city = '', this.org = ''});
+
+  factory GeoInfo.fromMap(Map<Object?, Object?> m) => GeoInfo(
+    ip: m['ip'] as String? ?? '',
+    country: m['country'] as String? ?? '',
+    countryCode: m['countryCode'] as String? ?? '',
+    city: m['city'] as String? ?? '',
+    org: m['org'] as String? ?? '',
+  );
+
+  final String ip;
+  final String country;
+  final String countryCode;
+  final String city;
+  final String org;
+
+  /// Regional-indicator emoji for the country code: "DE" → 🇩🇪.
+  String get flag {
+    final code = countryCode.toUpperCase();
+    if (!RegExp(r'^[A-Z]{2}$').hasMatch(code)) return '';
+    return String.fromCharCodes(code.codeUnits.map((u) => 0x1F1E6 + u - 0x41));
+  }
+
+  /// "Германия, Берлин", or the IP when nothing else is known.
+  String get place {
+    final parts = [country, if (city != country) city].where((p) => p.isNotEmpty);
+    return parts.isEmpty ? ip : parts.join(', ');
+  }
+}
+
 /// State of the tunnel as the Android service reports it.
 class ConnState {
   const ConnState({
@@ -13,6 +45,7 @@ class ConnState {
     this.mode = 'vpn',
     this.activeId = '',
     this.exitIp = '',
+    this.geo,
   });
 
   factory ConnState.fromMap(Map<Object?, Object?> m) => ConnState(
@@ -23,6 +56,7 @@ class ConnState {
     mode: m['mode'] as String? ?? 'vpn',
     activeId: m['activeId'] as String? ?? '',
     exitIp: m['exitIp'] as String? ?? '',
+    geo: m['geo'] is Map ? GeoInfo.fromMap(m['geo'] as Map<Object?, Object?>) : null,
   );
 
   final bool running;
@@ -34,6 +68,9 @@ class ConnState {
   final String mode;
   final String activeId;
   final String exitIp;
+
+  /// Exit country and city of the running tunnel, null until looked up.
+  final GeoInfo? geo;
 
   bool get connecting => running && !connected;
   bool get proxy => mode == 'proxy';

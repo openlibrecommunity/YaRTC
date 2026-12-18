@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material 3 tones (seed #6C47FF + green/amber/red roles) for the status notification and tile. -->
+<resources>
+    <color name="status_secured">#1E6C37</color>
+    <color name="status_connecting">#7A5900</color>
+    <color name="status_unsecured">#BA1A1A</color>
+    <color name="status_accent">#6C47FF</color>
+</resources>

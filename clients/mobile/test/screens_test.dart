@@ -106,6 +106,7 @@ void main() {
       'mode': 'vpn',
       'activeId': 'a',
       'exitIp': '95.108.0.17',
+      'geo': {'ip': '95.108.0.17', 'country': 'Россия', 'countryCode': 'RU', 'city': 'Москва', 'org': 'YANDEX LLC'},
     };
     fakeAndroid(tester);
     await shoot(tester, 'home_connected_dark');

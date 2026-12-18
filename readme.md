@@ -56,6 +56,8 @@ adb install -r dist/YARTC-android-arm64.apk
 
 Keep the keystore in `YARTC_SIGNING_DIR`: installed apps only update in place from APKs signed with the same key. `go tool mage android:core` rebuilds only the Go AAR, for working on the app with `flutter run` in [clients/mobile](clients/mobile).
 
+While connected, the notification shows the state, the exit country and city with its flag, the exit IP and its network, and a Disconnect button. The location is looked up through the tunnel itself, from ipinfo.io or, if that fails, ipwho.is; both are open APIs with no key. The **YaRTC** Quick Settings tile shows the same state and location and toggles the connection; add it from the shade's edit menu.
+
 Pull or push `cloud.json` over ADB through the Android app:
 
 ```sh

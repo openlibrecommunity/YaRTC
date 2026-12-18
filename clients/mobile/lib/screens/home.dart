@@ -116,7 +116,10 @@ class _StatusCardState extends State<_StatusCard> {
             ),
             const SizedBox(height: 12),
             Text(s.status, style: text.bodyMedium?.copyWith(color: colors.onContainer)),
-            if (s.connected && s.exitIp.isNotEmpty) ...[
+            if (s.connected && s.geo != null) ...[
+              const SizedBox(height: 16),
+              _Location(geo: s.geo!, color: colors.onContainer),
+            ] else if (s.connected && s.exitIp.isNotEmpty) ...[
               const SizedBox(height: 16),
               _Fact(icon: Icons.public, label: 'Выходной IP', value: s.exitIp, color: colors.onContainer),
             ],
@@ -130,6 +133,50 @@ class _StatusCardState extends State<_StatusCard> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Exit location in the status card: flag, country and city, then IP and network.
+class _Location extends StatelessWidget {
+  const _Location({required this.geo, required this.color});
+  final GeoInfo geo;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final flag = geo.flag;
+    return Row(
+      children: [
+        SizedBox(
+          width: 36,
+          child: flag.isEmpty
+              ? Icon(Icons.public, size: 28, color: color.withValues(alpha: 0.8))
+              : Text(flag, style: const TextStyle(fontSize: 28)),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                geo.place,
+                style: text.titleMedium?.copyWith(color: color),
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                [geo.ip, geo.org].where((p) => p.isNotEmpty).join(' · '),
+                style: text.bodySmall?.copyWith(
+                  color: color.withValues(alpha: 0.8),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

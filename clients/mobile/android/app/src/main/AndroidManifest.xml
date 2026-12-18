@@ -56,6 +56,19 @@
                 android:value="User initiated VPN through paired Alice station" />
         </service>
 
+        <!-- Quick Settings tile: status, exit country, one-tap toggle. -->
+        <service
+            android:name=".StatusTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_shield_on"
+            android:label="YaRTC"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+
         <!-- go run ./cmd/yartc-cloud pulls and pushes cloud.json through it over ADB. -->
         <receiver android:name=".CloudBridgeReceiver" android:exported="true">
             <intent-filter>

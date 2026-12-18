@@ -432,5 +432,4 @@ object Pairing {
   return profile.optString("station_label", "Колонка")
  }
 
- fun detectExitIp(c: Context): String = cc.schizoware.alicertc.core.mobile.Mobile.exitIP(SettingsStore.socksPort(c).toLong())
 }

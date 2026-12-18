@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="status_secured">#8CD89C</color>
+    <color name="status_connecting">#F4BE48</color>
+    <color name="status_unsecured">#FFB4AB</color>
+    <color name="status_accent">#CBBEFF</color>
+</resources>
