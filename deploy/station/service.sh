@@ -70,7 +70,7 @@ status)
   echo 'service: stopped'
  fi
  ;;
-vpn|outbound|label|pair|cloud|password)
+vpn|outbound|label|terminal|pair|cloud|password)
  "$BIN" --data "$DATA" ctl "$@"
  fix_owner
  ;;
@@ -108,5 +108,5 @@ run)
   rule -D 2>/dev/null||true;sleep 3
  done
  ;;
-*) echo 'Usage: yartc-station setup|enable|disable|start|stop|restart|status|vpn|outbound|label|pair|cloud|password|renew-cert|logs|info';exit 2;;
+*) echo 'Usage: yartc-station setup|enable|disable|start|stop|restart|status|vpn|outbound|label|terminal|pair|cloud|password|renew-cert|logs|info';exit 2;;
 esac

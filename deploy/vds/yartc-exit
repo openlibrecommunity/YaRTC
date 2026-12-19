@@ -37,7 +37,7 @@ status)
  else echo 'service: stopped'
  fi
  ;;
-vpn|outbound|label|cloud|password)
+vpn|outbound|label|terminal|cloud|password)
  need_root
  "$BIN" --data "$DATA" ctl "$@"
  fix_owner
@@ -60,5 +60,5 @@ info)
  echo 'HTTPS API: https://<server-address>:8789/api/*'
  echo "Initial password: $DATA/admin-password.txt"
  ;;
-*) echo 'Usage: yartc-exit setup|enable|disable|start|stop|restart|status|vpn|outbound|label|pair|cloud|password|renew-cert|logs|info'; exit 2;;
+*) echo 'Usage: yartc-exit setup|enable|disable|start|stop|restart|status|vpn|outbound|label|terminal|pair|cloud|password|renew-cert|logs|info'; exit 2;;
 esac

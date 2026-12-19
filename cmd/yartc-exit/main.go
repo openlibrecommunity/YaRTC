@@ -74,7 +74,7 @@ func run() error {
 
 func runCLI(dir string, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: ctl status|vpn|outbound|label|pair|cloud|password")
+		return fmt.Errorf("usage: ctl status|vpn|outbound|label|terminal|pair|cloud|password")
 	}
 	switch args[0] {
 	case "status":
@@ -237,6 +237,20 @@ func runCLI(dir string, args []string) error {
 		fmt.Println("cloud.json imported (saved offline)")
 		return nil
 
+	case "terminal":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: terminal <id>")
+		}
+		if _, err := dashboard.ControlRequest(dir, "POST", "/ctl/terminal", map[string]any{"terminal": args[1]}); err == nil {
+			fmt.Println("terminal id updated")
+			return nil
+		}
+		if err := dashboard.SetTerminal(dir, args[1]); err != nil {
+			return err
+		}
+		fmt.Println("terminal id updated (saved offline)")
+		return nil
+
 	case "password":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: password <new-password>")
@@ -252,7 +266,7 @@ func runCLI(dir string, args []string) error {
 		return nil
 
 	default:
-		return fmt.Errorf("unknown command %q; expected status|vpn|outbound|label|pair|cloud|password", args[0])
+		return fmt.Errorf("unknown command %q; expected status|vpn|outbound|label|terminal|pair|cloud|password", args[0])
 	}
 }
 

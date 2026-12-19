@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -630,6 +631,39 @@ func (s *Server) SetKind(kind string) error {
 	}
 	s.kind = kind
 	return nil
+}
+
+var terminalPattern = regexp.MustCompile(`^[A-Za-z0-9_.+:\-]{1,128}$`)
+
+// SetTerminal writes the X-Ya-Terminal-Id the receiver registers with into
+// exit.json. Yandex routes a call to a speaker's phone number to the
+// registration that carries that speaker's own terminal id (the one quasar
+// keeps in /data/quasar/data/stored_phone_calls_accounts). Set it to that id,
+// here or on a VDS, so the call reaches this receiver instead of nobody.
+func SetTerminal(dir, id string) error {
+	if !terminalPattern.MatchString(id) {
+		return errors.New("terminal id: буквы, цифры и _ . + - :, до 128 символов")
+	}
+	path := filepath.Join(dir, "exit.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var call map[string]json.RawMessage
+	if json.Unmarshal(b, &call) != nil || call["sip"] == nil {
+		return errors.New("exit.json не читается или без блока sip")
+	}
+	var sip map[string]any
+	if json.Unmarshal(call["sip"], &sip) != nil {
+		return errors.New("exit.json: блок sip не читается")
+	}
+	sip["terminal_id"] = id
+	raw, err := json.Marshal(sip)
+	if err != nil {
+		return err
+	}
+	call["sip"] = raw
+	return atomicJSON(path, call)
 }
 
 // RenewCertificate replaces the local certificate; restart the service afterwards.

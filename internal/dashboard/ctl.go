@@ -180,6 +180,25 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 		s.json(w, 200, map[string]bool{"ok": true})
 		return
 
+	case "/ctl/terminal":
+		if r.Method != http.MethodPost {
+			break
+		}
+		var req struct {
+			Terminal string `json:"terminal"`
+		}
+		if !s.body(w, r, &req) {
+			s.json(w, 400, map[string]string{"error": "invalid request"})
+			return
+		}
+		if err := SetTerminal(s.dir, req.Terminal); err != nil {
+			s.json(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		s.notify()
+		s.json(w, 200, map[string]bool{"ok": true})
+		return
+
 	case "/ctl/password":
 		if r.Method != http.MethodPost {
 			break
