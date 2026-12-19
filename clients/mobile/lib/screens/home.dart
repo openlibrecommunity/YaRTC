@@ -5,53 +5,109 @@ import 'package:material_ui/material_ui.dart';
 import '../core.dart';
 import '../main.dart';
 import '../theme.dart';
+import '../widgets/station_image.dart';
+import '../widgets/world_map.dart';
 import 'account.dart';
 import 'stations.dart';
 
-/// The connection screen: state of the tunnel, the station it goes through
-/// and the one big button.
+/// The connection screen, in the manner of Mullvad: a map with a dot where
+/// the traffic comes out, and a panel with the state, the location, the
+/// station and the one big button.
+///
+/// The dot is the phone's own exit while unprotected, the station's last known
+/// exit while connecting, and the tunnel's exit once connected.
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
   @override
   Widget build(BuildContext context) {
     final core = CoreScope.of(context);
+    if (!core.loaded) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (core.stations.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(actions: const [AccountButton(), SizedBox(width: 8)]),
+        body: const _Onboarding(),
+      );
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final s = core.state;
+    final colors = StatusColors.of(context, connected: s.connected, connecting: s.connecting);
+    final place = _placeOf(core);
     return Scaffold(
-      appBar: AppBar(actions: const [AccountButton(), SizedBox(width: 8)]),
-      body: !core.loaded
-          ? const Center(child: CircularProgressIndicator())
-          : core.stations.isEmpty
-          ? const _Onboarding()
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              children: [
-                _StatusCard(state: core.state),
-                const SizedBox(height: 12),
-                _StationCard(station: core.active, state: core.state),
-                const SizedBox(height: 24),
-                _ConnectButton(state: core.state),
-              ],
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        actions: const [AccountButton(), SizedBox(width: 8)],
+      ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: WorldMap(
+              target: place != null && place.located ? MapPoint(place.lat, place.lon) : null,
+              dotColor: s.running ? colors.color : scheme.error,
             ),
+          ),
+          // Keeps the status bar and the avatar readable over the map.
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: 140,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [scheme.surface.withValues(alpha: 0.85), scheme.surface.withValues(alpha: 0)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: _Panel(state: s, place: place, station: core.active),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
+  }
+
+  /// What the map and the panel show: see [HomePage].
+  static GeoInfo? _placeOf(Core core) {
+    final s = core.state;
+    if (s.connected) return s.geo;
+    if (s.running) return core.active?.geo;
+    return core.localGeo;
   }
 }
 
-class _StatusCard extends StatefulWidget {
-  const _StatusCard({required this.state});
+class _Panel extends StatefulWidget {
+  const _Panel({required this.state, required this.place, required this.station});
   final ConnState state;
+  final GeoInfo? place;
+  final Station? station;
 
   @override
-  State<_StatusCard> createState() => _StatusCardState();
+  State<_Panel> createState() => _PanelState();
 }
 
-class _StatusCardState extends State<_StatusCard> {
+class _PanelState extends State<_Panel> {
   Timer? ticker;
 
   @override
   void initState() {
     super.initState();
     ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (widget.state.connected) setState(() {});
+      if (widget.state.connected && mounted) setState(() {});
     });
   }
 
@@ -70,66 +126,104 @@ class _StatusCardState extends State<_StatusCard> {
   @override
   Widget build(BuildContext context) {
     final s = widget.state;
-    final colors = StatusColors.of(context, connected: s.connected, connecting: s.connecting);
+    final place = widget.place;
+    final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final (icon, title) = s.connected
-        ? (Icons.verified_user, s.proxy ? 'Прокси работает' : 'Защищено')
+    final colors = StatusColors.of(context, connected: s.connected, connecting: s.connecting);
+    final (label, labelColor) = s.connected
+        ? (s.proxy ? 'Прокси работает' : 'Соединение защищено', colors.color)
         : s.connecting
-        ? (Icons.sync, 'Подключение')
-        : (Icons.gpp_maybe_outlined, 'Не защищено');
-    final accent = s.running ? colors.onContainer : colors.color;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 400),
-      curve: standard,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: colors.container, borderRadius: BorderRadius.circular(28)),
-      child: DefaultTextStyle.merge(
-        style: TextStyle(color: colors.onContainer),
+        ? ('Подключение', colors.color)
+        : ('Соединение не защищено', scheme.error);
+    final title = place == null
+        ? (s.connected ? 'Определяю местоположение…' : (s.running ? s.status : 'Ваше местоположение'))
+        : [if (place.flag.isNotEmpty) place.flag, place.place].join('  ');
+    final details = [
+      if (place != null && place.ip.isNotEmpty) place.ip,
+      if (place != null && place.org.isNotEmpty) place.org,
+    ].join(' · ');
+    return Card.filled(
+      color: scheme.surfaceContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 300),
+                  duration: const Duration(milliseconds: 250),
                   child: s.connecting
                       ? SizedBox.square(
                           key: const ValueKey('spin'),
-                          dimension: 28,
-                          child: CircularProgressIndicator(strokeWidth: 3, color: colors.onContainer),
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: labelColor),
                         )
-                      : Icon(icon, key: ValueKey(icon), size: 28, color: accent),
+                      : Icon(
+                          s.connected ? Icons.lock : Icons.lock_open,
+                          key: ValueKey(s.connected),
+                          size: 16,
+                          color: labelColor,
+                        ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: Text(title, style: text.headlineSmall?.copyWith(color: accent)),
+                  child: Text(
+                    label.toUpperCase(),
+                    style: text.labelLarge?.copyWith(color: labelColor, letterSpacing: 1.2),
+                  ),
                 ),
                 if (s.connected)
                   Text(
                     uptime,
-                    style: text.titleMedium?.copyWith(
-                      color: colors.onContainer,
+                    style: text.labelLarge?.copyWith(
+                      color: scheme.onSurfaceVariant,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text(s.status, style: text.bodyMedium?.copyWith(color: colors.onContainer)),
-            if (s.connected && s.geo != null) ...[
-              const SizedBox(height: 16),
-              _Location(geo: s.geo!, color: colors.onContainer),
-            ] else if (s.connected && s.exitIp.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              _Fact(icon: Icons.public, label: 'Выходной IP', value: s.exitIp, color: colors.onContainer),
-            ],
-            const SizedBox(height: 8),
-            _Fact(
-              icon: s.proxy ? Icons.lan_outlined : Icons.vpn_lock_outlined,
-              label: 'Режим',
-              value: s.proxy ? 'SOCKS5 на 127.0.0.1:${CoreScope.of(context).settings.socksPort}' : 'VPN для устройства',
-              color: colors.onContainer,
+            const SizedBox(height: 10),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              child: Text(
+                title,
+                key: ValueKey(title),
+                style: text.headlineSmall,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
+            if (details.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                details,
+                style: text.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _InfoChip(
+                  icon: s.proxy ? Icons.lan_outlined : Icons.vpn_lock_outlined,
+                  label: s.proxy ? 'SOCKS5 :${CoreScope.of(context).settings.socksPort}' : 'VPN',
+                ),
+                if (s.connected && !s.proxy) const _InfoChip(icon: Icons.key_outlined, label: 'Порт под паролем'),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _StationButton(station: widget.station, state: s),
+            const SizedBox(height: 12),
+            _ConnectButton(state: s),
           ],
         ),
       ),
@@ -137,109 +231,75 @@ class _StatusCardState extends State<_StatusCard> {
   }
 }
 
-/// Exit location in the status card: flag, country and city, then IP and network.
-class _Location extends StatelessWidget {
-  const _Location({required this.geo, required this.color});
-  final GeoInfo geo;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final flag = geo.flag;
-    return Row(
-      children: [
-        SizedBox(
-          width: 36,
-          child: flag.isEmpty
-              ? Icon(Icons.public, size: 28, color: color.withValues(alpha: 0.8))
-              : Text(flag, style: const TextStyle(fontSize: 28)),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                geo.place,
-                style: text.titleMedium?.copyWith(color: color),
-                overflow: TextOverflow.ellipsis,
-              ),
-              Text(
-                [geo.ip, geo.org].where((p) => p.isNotEmpty).join(' · '),
-                style: text.bodySmall?.copyWith(
-                  color: color.withValues(alpha: 0.8),
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _Fact extends StatelessWidget {
-  const _Fact({required this.icon, required this.label, required this.value, required this.color});
+class _InfoChip extends StatelessWidget {
+  const _InfoChip({required this.icon, required this.label});
   final IconData icon;
   final String label;
-  final String value;
-  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: color.withValues(alpha: 0.8)),
-        const SizedBox(width: 8),
-        Text('$label  ', style: text.labelLarge?.copyWith(color: color.withValues(alpha: 0.8))),
-        Expanded(
-          child: Text(
-            value,
-            style: text.bodyMedium?.copyWith(color: color),
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 6),
+          Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
+        ],
+      ),
     );
   }
 }
 
-class _StationCard extends StatelessWidget {
-  const _StationCard({required this.station, required this.state});
+/// The station the tunnel goes through, with its picture; opens the picker.
+class _StationButton extends StatelessWidget {
+  const _StationButton({required this.station, required this.state});
   final Station? station;
   final ConnState state;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
     final s = station;
-    return Card.filled(
-      color: scheme.surfaceContainerHigh,
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      shape: const StadiumBorder(),
       clipBehavior: Clip.antiAlias,
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        leading: CircleAvatar(
-          backgroundColor: scheme.secondaryContainer,
-          foregroundColor: scheme.onSecondaryContainer,
-          child: const Icon(Icons.speaker),
-        ),
-        title: Text(s?.label ?? 'Колонка не выбрана'),
-        subtitle: Text(
-          s == null
-              ? ''
-              : [
-                  if (s.speaker.isNotEmpty) 'звонок на «${s.speaker}»',
-                  if (s.exitIp.isNotEmpty) 'IP ${s.exitIp}',
-                ].join(' · ').ifEmpty('Через эту колонку пойдёт трафик'),
-        ),
-        trailing: const Icon(Icons.unfold_more),
+      child: InkWell(
         onTap: state.running
             ? () => showMessage(context, 'Сначала отключите соединение')
             : () => chooseStation(context),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 6, 16, 6),
+          child: Row(
+            children: [
+              StationImage(name: s?.modelName ?? '', size: 44),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(s?.label ?? 'Колонка не выбрана', style: text.titleMedium, overflow: TextOverflow.ellipsis),
+                    if (s != null && s.speaker.isNotEmpty)
+                      Text(
+                        'звонок на «${s.speaker}»',
+                        style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+              Icon(Icons.unfold_more, color: scheme.onSurfaceVariant),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -259,11 +319,11 @@ class _ConnectButton extends StatelessWidget {
         ? 'Отменить'
         : 'Подключить';
     final style = FilledButton.styleFrom(
-      minimumSize: const Size.fromHeight(64),
+      minimumSize: const Size.fromHeight(56),
       shape: const StadiumBorder(),
       textStyle: Theme.of(context).textTheme.titleMedium,
-      backgroundColor: state.running ? scheme.surfaceContainerHighest : scheme.primary,
-      foregroundColor: state.running ? scheme.onSurface : scheme.onPrimary,
+      backgroundColor: state.running ? scheme.errorContainer : scheme.primary,
+      foregroundColor: state.running ? scheme.onErrorContainer : scheme.onPrimary,
     );
     return FilledButton.icon(
       style: style,
@@ -288,13 +348,14 @@ class _Onboarding extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        const SizedBox(height: 24),
+        const SizedBox(height: 8),
         Center(
           child: Container(
-            width: 96,
-            height: 96,
-            decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(32)),
-            child: Icon(Icons.speaker, size: 48, color: scheme.onPrimaryContainer),
+            width: 168,
+            height: 168,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: scheme.surfaceContainerHigh, shape: BoxShape.circle),
+            child: const StationImage(name: 'Мини 3', size: 144),
           ),
         ),
         const SizedBox(height: 24),
@@ -322,8 +383,4 @@ class _Onboarding extends StatelessWidget {
       ],
     );
   }
-}
-
-extension on String {
-  String ifEmpty(String other) => isEmpty ? other : this;
 }

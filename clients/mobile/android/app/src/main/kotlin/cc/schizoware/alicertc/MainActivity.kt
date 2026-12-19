@@ -154,6 +154,8 @@ class MainActivity : FlutterActivity() {
     map
    }
    "systemColors" -> result.success(systemColors())
+   // Where the phone itself goes out to the internet, bypassing the tunnel.
+   "localGeo" -> background(result) { Geo.lookup(0).toMap() }
    "logout" -> background(result) { requireIdle(); AccountStore.clear(this); null }
    "loginStart" -> background(result) {
     requireIdle()
@@ -327,6 +329,7 @@ class MainActivity : FlutterActivity() {
      "exitIp" to it.exitIp,
      "speaker" to it.config.optString("speaker", ""),
      "url" to it.config.optString("station_url", ""),
+     "geo" to Geo.remembered(this, it.id)?.toMap(),
     )
    },
   )

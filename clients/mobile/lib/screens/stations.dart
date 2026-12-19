@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core.dart';
 import '../main.dart';
+import '../widgets/station_image.dart';
 
 /// Paired stations: pick the active one, rename, choose the speaker to call,
 /// remove; add new ones from a link or a file.
@@ -141,7 +142,18 @@ Future<void> chooseStation(BuildContext context) {
             for (final s in core.stations)
               ListTile(
                 contentPadding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
-                leading: Icon(s.id == core.active?.id ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+                leading: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    StationImage(name: s.modelName, size: 44),
+                    if (s.id == core.active?.id)
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: Icon(Icons.check_circle, size: 18, color: Theme.of(sheetContext).colorScheme.primary),
+                      ),
+                  ],
+                ),
                 title: Text(s.label),
                 subtitle: _details(s).isEmpty ? null : Text(_details(s)),
                 trailing: _StationMenu(station: s),

@@ -228,6 +228,7 @@ class ConnectionService : VpnService() {
    geo = found
    exitIp = found.ip
    if (pid.isNotEmpty()) ProfileStore.updateExitIp(this, pid, found.ip)
+   if (found.country.isNotEmpty()) Geo.remember(this, pid, found)
    appendLog("INFO", "Выход: ${found.place()} (${found.ip})")
    renotify()
    broadcast()

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 )
 
@@ -28,12 +29,14 @@ func GeoIP(socksPort int) (string, error) {
 }
 
 type geo struct {
-	IP          string `json:"ip"`
-	Country     string `json:"country"`
-	CountryCode string `json:"countryCode"`
-	Region      string `json:"region"`
-	City        string `json:"city"`
-	Org         string `json:"org"`
+	IP          string  `json:"ip"`
+	Country     string  `json:"country"`
+	CountryCode string  `json:"countryCode"`
+	Region      string  `json:"region"`
+	City        string  `json:"city"`
+	Org         string  `json:"org"`
+	Lat         float64 `json:"lat"`
+	Lon         float64 `json:"lon"`
 }
 
 func (g geo) valid() bool { return net.ParseIP(g.IP) != nil && len(g.CountryCode) == 2 }
@@ -44,13 +47,17 @@ func ipinfo(socksPort int) (geo, error) {
 		return geo{}, err
 	}
 	var r struct {
-		IP, City, Region, Country, Org string
+		IP, City, Region, Country, Org, Loc string
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		return geo{}, err
 	}
 	g := geo{IP: r.IP, CountryCode: strings.ToUpper(r.Country), Region: r.Region, City: r.City, Org: stripAS(r.Org)}
 	g.Country = countryName(g.CountryCode)
+	if lat, lon, ok := strings.Cut(r.Loc, ","); ok {
+		g.Lat, _ = strconv.ParseFloat(lat, 64)
+		g.Lon, _ = strconv.ParseFloat(lon, 64)
+	}
 	if !g.valid() {
 		return geo{}, errors.New("ipinfo.io: incomplete answer")
 	}
@@ -63,12 +70,14 @@ func ipwhois(socksPort int) (geo, error) {
 		return geo{}, err
 	}
 	var r struct {
-		Success     bool   `json:"success"`
-		IP          string `json:"ip"`
-		Country     string `json:"country"`
-		CountryCode string `json:"country_code"`
-		Region      string `json:"region"`
-		City        string `json:"city"`
+		Success     bool    `json:"success"`
+		IP          string  `json:"ip"`
+		Country     string  `json:"country"`
+		CountryCode string  `json:"country_code"`
+		Region      string  `json:"region"`
+		City        string  `json:"city"`
+		Latitude    float64 `json:"latitude"`
+		Longitude   float64 `json:"longitude"`
 		Connection  struct {
 			Org string `json:"org"`
 			ISP string `json:"isp"`
@@ -81,7 +90,7 @@ func ipwhois(socksPort int) (geo, error) {
 	if org == "" {
 		org = r.Connection.ISP
 	}
-	g := geo{IP: r.IP, Country: r.Country, CountryCode: strings.ToUpper(r.CountryCode), Region: r.Region, City: r.City, Org: org}
+	g := geo{IP: r.IP, Country: r.Country, CountryCode: strings.ToUpper(r.CountryCode), Region: r.Region, City: r.City, Org: org, Lat: r.Latitude, Lon: r.Longitude}
 	if n := countryName(g.CountryCode); n != g.CountryCode {
 		g.Country = n
 	}

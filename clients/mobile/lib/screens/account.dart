@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core.dart';
@@ -50,7 +51,8 @@ class Avatar extends StatelessWidget {
       padding: EdgeInsets.all(radius / 8),
       decoration: const BoxDecoration(
         shape: BoxShape.circle,
-        gradient: SweepGradient(colors: [Color(0xFFFF5C4D), Color(0xFFC056F7), Color(0xFF3B82F6), Color(0xFFFF5C4D)]),
+        // The colours of the Plus mark.
+        gradient: SweepGradient(colors: [Color(0xFFFF5C4D), Color(0xFFEB469F), Color(0xFF8341EF), Color(0xFFFF5C4D)]),
       ),
       child: avatar,
     );
@@ -76,7 +78,10 @@ Future<void> showAccount(BuildContext context) {
               Text(account.login, style: text.bodyMedium),
             if (account.hasPlus) ...[
               const SizedBox(height: 8),
-              const Chip(avatar: Icon(Icons.add_circle, size: 18), label: Text('Яндекс Плюс')),
+              Chip(
+                avatar: SvgPicture.asset('assets/plus.svg', width: 18, height: 18),
+                label: const Text('Яндекс Плюс'),
+              ),
             ],
             const SizedBox(height: 8),
             ListTile(

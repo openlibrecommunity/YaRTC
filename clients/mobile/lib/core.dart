@@ -21,7 +21,15 @@ class SystemPalette {
 
 /// Where the tunnel exits, as ipinfo.io or ipwho.is see it through the core.
 class GeoInfo {
-  const GeoInfo({required this.ip, this.country = '', this.countryCode = '', this.city = '', this.org = ''});
+  const GeoInfo({
+    required this.ip,
+    this.country = '',
+    this.countryCode = '',
+    this.city = '',
+    this.org = '',
+    this.lat = 0,
+    this.lon = 0,
+  });
 
   factory GeoInfo.fromMap(Map<Object?, Object?> m) => GeoInfo(
     ip: m['ip'] as String? ?? '',
@@ -29,6 +37,8 @@ class GeoInfo {
     countryCode: m['countryCode'] as String? ?? '',
     city: m['city'] as String? ?? '',
     org: m['org'] as String? ?? '',
+    lat: (m['lat'] as num?)?.toDouble() ?? 0,
+    lon: (m['lon'] as num?)?.toDouble() ?? 0,
   );
 
   final String ip;
@@ -36,6 +46,11 @@ class GeoInfo {
   final String countryCode;
   final String city;
   final String org;
+  final double lat;
+  final double lon;
+
+  /// Whether the lookup placed it on the map.
+  bool get located => lat != 0 || lon != 0;
 
   /// Regional-indicator emoji for the country code: "DE" → 🇩🇪.
   String get flag {
@@ -102,7 +117,7 @@ class ConnState {
 }
 
 class Station {
-  const Station(this.id, this.label, this.exitIp, this.speaker, this.url);
+  const Station(this.id, this.label, this.exitIp, this.speaker, this.url, [this.geo]);
 
   factory Station.fromMap(Map<Object?, Object?> m) => Station(
     m['id'] as String? ?? '',
@@ -110,6 +125,7 @@ class Station {
     m['exitIp'] as String? ?? '',
     m['speaker'] as String? ?? '',
     m['url'] as String? ?? '',
+    m['geo'] is Map ? GeoInfo.fromMap(m['geo'] as Map<Object?, Object?>) : null,
   );
 
   final String id;
@@ -117,6 +133,12 @@ class Station {
   final String exitIp;
   final String speaker;
   final String url;
+
+  /// Where its tunnel came out last time, for the map before connecting.
+  final GeoInfo? geo;
+
+  /// The name the model is guessed from.
+  String get modelName => '$label $speaker';
 }
 
 class Account {
@@ -195,7 +217,12 @@ class Core extends ChangeNotifier {
   Core() {
     _events.receiveBroadcastStream().listen(_onEvent);
     // The accent may have been changed in the system settings meanwhile.
-    AppLifecycleListener(onResume: _loadSystemColors);
+    AppLifecycleListener(
+      onResume: () {
+        _loadSystemColors();
+        loadLocalGeo();
+      },
+    );
     refresh();
   }
 
@@ -232,9 +259,11 @@ class Core extends ChangeNotifier {
       case 'state':
         final next = ConnState.fromMap(event['data'] as Map<Object?, Object?>);
         final ipChanged = next.exitIp != state.exitIp;
+        final stopped = state.running && !next.running;
         state = next;
         notifyListeners();
         if (ipChanged) _loadStations();
+        if (stopped) loadLocalGeo(force: true);
       case 'pair':
         _pairLinks.add(event['data'] as String);
       case 'toast':
@@ -255,11 +284,33 @@ class Core extends ChangeNotifier {
     systemPalette.value = seed == null ? null : SystemPalette(Color(seed), m?['style'] as String? ?? 'TONAL_SPOT');
   }
 
+  /// Where the phone itself goes out to the internet, for the map while the
+  /// tunnel is down. Looked up at most every two minutes.
+  GeoInfo? localGeo;
+  DateTime _localGeoAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<void> loadLocalGeo({bool force = false}) async {
+    if (state.running) return;
+    final now = DateTime.now();
+    if (!force && now.difference(_localGeoAt) < const Duration(minutes: 2)) return;
+    _localGeoAt = now;
+    try {
+      final m = await _call<Map<Object?, Object?>>('localGeo');
+      if (m != null) {
+        localGeo = GeoInfo.fromMap(m);
+        notifyListeners();
+      }
+    } catch (_) {
+      _localGeoAt = DateTime.fromMillisecondsSinceEpoch(0);
+    }
+  }
+
   Future<void> refresh() async {
     await Future.wait([_loadStations(), _loadAccount(), _loadSettings(), _loadSystemColors()]);
     version = await _call<String>('version') ?? '';
     loaded = true;
     notifyListeners();
+    loadLocalGeo();
   }
 
   Future<void> _loadStations() async {

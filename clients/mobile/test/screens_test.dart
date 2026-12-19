@@ -60,6 +60,16 @@ void fakeAndroid(WidgetTester tester, {bool stations = true}) {
         return '0.1.0';
       case 'checkUpdate':
         return null;
+      case 'localGeo':
+        return {
+          'ip': '152.233.51.78',
+          'country': 'Германия',
+          'countryCode': 'DE',
+          'city': 'Берлин',
+          'org': 'Datacamp Limited',
+          'lat': 52.52,
+          'lon': 13.41,
+        };
     }
     return null;
   });
@@ -118,7 +128,15 @@ void main() {
       'mode': 'vpn',
       'activeId': 'a',
       'exitIp': '95.108.0.17',
-      'geo': {'ip': '95.108.0.17', 'country': 'Россия', 'countryCode': 'RU', 'city': 'Москва', 'org': 'YANDEX LLC'},
+      'geo': {
+        'ip': '95.108.0.17',
+        'country': 'Россия',
+        'countryCode': 'RU',
+        'city': 'Москва',
+        'org': 'YANDEX LLC',
+        'lat': 55.7522,
+        'lon': 37.6156,
+      },
     };
     fakeAndroid(tester);
     await shoot(tester, 'home_connected_dark');
