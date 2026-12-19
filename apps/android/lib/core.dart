@@ -464,6 +464,16 @@ class Core extends ChangeNotifier {
     await _loadStations();
   }
 
+  /// Names of the account's speakers that can take a call.
+  Future<List<String>> speakers() async {
+    if (demo) return const ['Станция Мини 3', 'Станция Миди', 'Станция Макс'];
+    final list = await _call<List<Object?>>('speakers') ?? const [];
+    return [
+      for (final s in list)
+        if (s is String) s,
+    ];
+  }
+
   Future<void> setSpeaker(String id, String speaker) async {
     _requireReal();
     await _call('setSpeaker', {'id': id, 'speaker': speaker});

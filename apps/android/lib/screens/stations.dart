@@ -31,13 +31,7 @@ class _StationMenu extends StatelessWidget {
               });
             }
           case 'speaker':
-            final speaker = await askText(
-              context,
-              title: 'Колонка для звонка',
-              initial: station.speaker,
-              hint: 'Имя в Яндекс Доме (пусто — автоматически)',
-              help: 'Если на аккаунте несколько колонок, укажите точное имя нужной из Яндекс Дома.',
-            );
+            final speaker = await chooseSpeaker(context, station.speaker);
             if (speaker != null && context.mounted) {
               await runWithMessage(context, () async {
                 await core.setSpeaker(station.id, speaker.trim());
@@ -237,3 +231,67 @@ String _details(Station s) => [
   if (s.exitIp.isNotEmpty) 'IP ${s.exitIp}',
   if (s.speaker.isNotEmpty) 'звонок на «${s.speaker}»',
 ].join(' · ');
+
+/// Asks which speaker Alice should call: one of the account's, picked from
+/// the list, or a name typed by hand. Returns '' for automatic, null if the
+/// user backed out.
+Future<String?> chooseSpeaker(BuildContext context, String current) async {
+  final core = CoreScope.read(context);
+  const manual = '\u0000manual';
+  final picked = await showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheetContext) => SafeArea(
+      child: FutureBuilder<List<String>>(
+        future: core.speakers(),
+        builder: (context, snap) {
+          final scheme = Theme.of(context).colorScheme;
+          final names = snap.data ?? const <String>[];
+          Widget tile(String value, String title, {String? subtitle, IconData? icon}) => ListTile(
+            leading: icon != null ? Icon(icon) : StationImage(name: value, size: 40),
+            title: Text(title),
+            subtitle: subtitle == null ? null : Text(subtitle),
+            trailing: value == current ? Icon(Icons.check, color: scheme.primary) : null,
+            onTap: () => Navigator.pop(sheetContext, value),
+          );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                child: Text('Колонка для звонка', style: Theme.of(context).textTheme.titleLarge),
+              ),
+              if (snap.connectionState != ConnectionState.done)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (snap.hasError)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                  child: Text(
+                    'Не удалось получить колонки аккаунта: ${errorText(snap.error!)}',
+                    style: TextStyle(color: scheme.error),
+                  ),
+                )
+              else if (names.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+                  child: Text('На аккаунте нет колонок, которые умеют звонить.'),
+                ),
+              for (final n in names) tile(n, n),
+              if (current.isNotEmpty && !names.contains(current))
+                tile(current, current, subtitle: 'Указана вручную, на аккаунте не найдена', icon: Icons.help_outline),
+              tile('', 'Автоматически', subtitle: 'Если на аккаунте одна колонка', icon: Icons.auto_awesome_outlined),
+              tile(manual, 'Вписать имя', icon: Icons.edit_outlined),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+  if (picked != manual || !context.mounted) return picked;
+  return askText(context, title: 'Колонка для звонка', initial: current, hint: 'Точное имя в Доме с Алисой');
+}

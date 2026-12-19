@@ -528,6 +528,14 @@ object Pairing {
     .put("terminal_id", java.util.UUID.randomUUID().toString().replace("-", ""))
   )
   profile.put("station_url", draft.getString("url"))
+  // With one speaker on the account there is nothing to choose: call it by
+  // its exact name, which Alice needs to find it.
+  if (profile.optString("speaker").isBlank()) {
+   try {
+    Speakers.list(c).singleOrNull()?.let { profile.put("speaker", it) }
+   } catch (_: Exception) {
+   }
+  }
   ProfileStore.addOrUpdate(c, profile)
   if (accountChanged) {
    Vault.save(c, account, "account")
@@ -537,4 +545,22 @@ object Pairing {
   return profile.optString("station_label", "Колонка")
  }
 
+}
+
+/** The speakers of the signed-in account that can take a call, by name. */
+object Speakers {
+ private const val URL = "https://iot.quasar.yandex.ru/w/user/devices/speakers/calls/available"
+
+ fun list(c: Context): List<String> {
+  val token = Vault.load(c, "account").optString("token")
+  require(token.isNotEmpty()) { "Войдите в аккаунт Яндекса" }
+  val body = JSONObject(String(Http.request(URL, headers = mapOf("Authorization" to "OAuth $token")), Charsets.UTF_8))
+  val items = body.optJSONArray("items") ?: throw java.io.IOException("Яндекс не вернул список колонок")
+  val names = LinkedHashSet<String>()
+  for (i in 0 until items.length()) {
+   val name = items.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+   if (name.isNotEmpty()) names.add(name.take(128))
+  }
+  return names.toList()
+ }
 }

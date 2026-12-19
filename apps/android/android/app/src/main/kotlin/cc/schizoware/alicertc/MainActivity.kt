@@ -138,6 +138,7 @@ class MainActivity : FlutterActivity() {
    "profiles" -> background(result) { profilesMap() }
    "setActive" -> background(result) { requireIdle(); ProfileStore.setActive(this, call.argument<String>("id")!!); null }
    "rename" -> background(result) { ProfileStore.rename(this, call.argument<String>("id")!!, call.argument<String>("label")!!); null }
+   "speakers" -> background(result) { Speakers.list(this) }
    "setSpeaker" -> background(result) { ProfileStore.setSpeaker(this, call.argument<String>("id")!!, call.argument<String>("speaker") ?: ""); null }
    "removeProfile" -> background(result) { requireIdle(); ProfileStore.remove(this, call.argument<String>("id")!!); null }
 
