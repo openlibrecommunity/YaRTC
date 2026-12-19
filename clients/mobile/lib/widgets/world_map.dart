@@ -19,13 +19,18 @@ class MapPoint {
   int get hashCode => Object.hash(lat, lon);
 }
 
-/// A first-level region of a country: an oblast, a state, a province.
+/// A place a tap on the map can pick: an oblast, a state or a province of a
+/// big country, or a whole smaller country.
 class MapRegion {
-  MapRegion._(this.name, this.countryCode, this._rings, this.bounds, this.path);
+  MapRegion._(this.name, this.countryCode, this.isCountry, this._rings, this.bounds, this.path);
 
   /// In Russian where Natural Earth has it.
   final String name;
   final String countryCode;
+
+  /// Small countries are one region; big ones (Russia, the USA, Kazakhstan…)
+  /// are split into theirs.
+  final bool isCountry;
 
   /// Projected rings, x and y interleaved.
   final List<Float32List> _rings;
@@ -49,7 +54,8 @@ class MapRegion {
 
 /// Countries and regions, loaded once from the assets:
 /// - world.bin: Natural Earth 1:50m countries (tools/pack-world.js);
-/// - regions.bin: Natural Earth 1:10m admin-1 regions (tools/pack-regions.js).
+/// - regions.bin: Natural Earth 1:10m admin-1 regions of big countries and
+///   the other countries whole (tools/pack-regions.js).
 /// Both public domain, projected here to Web Mercator in [0, 1].
 class MapData {
   MapData._(this.world, this.regions);
@@ -112,6 +118,8 @@ class MapData {
       o += nameLength;
       final cc = String.fromCharCodes(bytes.sublist(o, o + 2));
       o += 2;
+      final isCountry = data.getUint8(o) == 0;
+      o += 1;
       final ringCount = data.getUint16(o, Endian.little);
       o += 2;
       final rings = <Float32List>[];
@@ -135,7 +143,7 @@ class MapData {
         path.close();
         rings.add(ring);
       }
-      out.add(MapRegion._(name, cc, rings, Rect.fromLTRB(left, top, right, bottom), path));
+      out.add(MapRegion._(name, cc, isCountry, rings, Rect.fromLTRB(left, top, right, bottom), path));
     }
     return out;
   }
@@ -229,13 +237,12 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
   bool moved = false;
   MapRegion? pressed;
 
-  _Camera? _gestureStart;
-  Offset _gestureWorld = Offset.zero;
-
   static const _wholeWorld = _Camera(Offset(0.5, 0.42), 1.0);
-  static const _minSpan = 0.004, _maxSpan = 1.2;
 
-  _Camera _cameraFor(MapPoint? p) => p == null ? _wholeWorld : _Camera(project(p.lat, p.lon), 0.075);
+  /// The one zoom level for a place, as in Mullvad: the map moves, it doesn't zoom.
+  static const _span = 0.075;
+
+  _Camera _cameraFor(MapPoint? p) => p == null ? _wholeWorld : _Camera(project(p.lat, p.lon), _span);
 
   _Camera get camera => _Camera.lerp(from, to, Curves.easeInOutCubic.transform(move.value));
 
@@ -274,22 +281,18 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
 
   Offset _toWorld(Offset local, Size size, _Camera c) => c.center + (local - _anchor(size)) / (size.width / c.span);
 
-  void _onScaleStart(ScaleStartDetails d, Size size) {
+  void _onPanStart(DragStartDetails d) {
     final c = camera;
     move.stop();
     from = to = c;
-    _gestureStart = c;
-    _gestureWorld = _toWorld(d.localFocalPoint, size, c);
   }
 
-  void _onScaleUpdate(ScaleUpdateDetails d, Size size) {
-    final start = _gestureStart;
-    if (start == null) return;
-    final span = (start.span / d.scale).clamp(_minSpan, _maxSpan);
-    var center = _gestureWorld - (d.localFocalPoint - _anchor(size)) / (size.width / span);
+  void _onPanUpdate(DragUpdateDetails d, Size size) {
+    final c = to;
+    var center = c.center - d.delta / (size.width / c.span);
     center = Offset(center.dx - center.dx.floorToDouble(), center.dy.clamp(0.0, 1.0));
     setState(() {
-      from = to = _Camera(center, span);
+      from = to = _Camera(center, c.span);
       moved = true;
     });
   }
@@ -368,21 +371,9 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
             Positioned.fill(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onScaleStart: (d) => _onScaleStart(d, size),
-                onScaleUpdate: (d) => _onScaleUpdate(d, size),
-                onScaleEnd: (_) => _gestureStart = null,
+                onPanStart: _onPanStart,
+                onPanUpdate: (d) => _onPanUpdate(d, size),
                 onTapUp: (d) => _onTap(d, size),
-                onDoubleTapDown: (d) {
-                  final c = camera;
-                  final span = (c.span / 2).clamp(_minSpan, _maxSpan);
-                  final world = _toWorld(d.localPosition, size, c);
-                  setState(() {
-                    from = c;
-                    to = _Camera(Offset.lerp(c.center, world, 0.5)!, span);
-                    moved = true;
-                  });
-                  move.forward(from: 0);
-                },
                 child: painted,
               ),
             ),
@@ -484,7 +475,7 @@ class _MapPainter extends CustomPainter {
         }
         if (borderAlpha > 0) {
           for (final r in map.regions) {
-            if (r.bounds.overlaps(shifted)) canvas.drawPath(r.path, regionStroke);
+            if (!r.isCountry && r.bounds.overlaps(shifted)) canvas.drawPath(r.path, regionStroke);
           }
         }
         canvas.drawPath(map.world, stroke);

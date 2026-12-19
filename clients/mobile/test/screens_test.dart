@@ -199,6 +199,9 @@ void main() {
       reason: 'the city, not the oblast around it',
     );
     expect(map.regionAt(const MapPoint(55.0302, 82.9204))?.name, contains('Новосибирск'));
+    // Small countries are not split.
+    expect(map.regionAt(const MapPoint(59.437, 24.7536))?.name, 'Эстония');
+    expect(map.regionAt(const MapPoint(59.437, 24.7536))?.isCountry, isTrue);
     await expectLater(find.byType(YartcApp), matchesGoldenFile('goldens/demo_map_dark.png'));
     await core.setDemo(false);
     await tester.pumpWidget(const SizedBox());
