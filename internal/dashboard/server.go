@@ -57,6 +57,7 @@ type Server struct {
 	cancel        context.CancelFunc
 	changed       chan struct{}
 	phase         string
+	kind          string // KindStation or KindServer: where the receiver runs
 }
 
 func random(n int) string {
@@ -179,7 +180,7 @@ func New(dir string) (*Server, error) {
 	if e != nil || len(b) > 131072 {
 		return nil, errors.New("station configuration unavailable")
 	}
-	s := &Server{dir: dir, started: time.Now(), attempts: make(map[string][]time.Time), changed: make(chan struct{}, 1), phase: "idle"}
+	s := &Server{dir: dir, kind: KindStation, started: time.Now(), attempts: make(map[string][]time.Time), changed: make(chan struct{}, 1), phase: "idle"}
 	if json.Unmarshal(b, &s.cfg) != nil || s.cfg.Outbound.Validate() != nil {
 		return nil, errors.New("invalid station configuration")
 	}
@@ -399,7 +400,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		cfg.OwnerLogin = ""
 		hasPass := cfg.Outbound.Password != ""
 		cfg.Outbound.Password = ""
-		s.json(w, 200, map[string]any{"label": cfg.Label, "enabled": cfg.Enabled, "phase": phase, "outbound": cfg.Outbound, "proxy_password_set": hasPass, "heap_bytes": mem.HeapAlloc, "uptime_seconds": int(time.Since(s.started).Seconds()), "fingerprint": s.pin, "csrf": csrf})
+		s.json(w, 200, map[string]any{"label": cfg.Label, "enabled": cfg.Enabled, "phase": phase, "outbound": cfg.Outbound, "proxy_password_set": hasPass, "heap_bytes": mem.HeapAlloc, "uptime_seconds": int(time.Since(s.started).Seconds()), "fingerprint": s.pin, "kind": s.kind, "csrf": csrf})
 		return
 	case "/api/settings":
 		if r.Method != "POST" {
@@ -597,7 +598,7 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if v.Prepare {
-		s.json(w, 200, map[string]any{"oauth_client": s.cfg.OAuthClient, "label": s.cfg.Label})
+		s.json(w, 200, map[string]any{"oauth_client": s.cfg.OAuthClient, "label": s.cfg.Label, "kind": s.kind})
 		return
 	}
 	var profile map[string]any
@@ -610,9 +611,25 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) {
 	delete(profile, "replay_file")
 	profile["station_label"] = s.cfg.Label
 	profile["station_pin"] = s.pin
+	profile["station_kind"] = s.kind
 	s.pair = ""
 	s.pairUntil = time.Time{}
 	s.json(w, 200, profile)
+}
+
+// Where the receiver runs. The app shows a server differently from a speaker.
+const (
+	KindStation = "station"
+	KindServer  = "server"
+)
+
+// SetKind tells the server where it runs; call it before Serve.
+func (s *Server) SetKind(kind string) error {
+	if kind != KindStation && kind != KindServer {
+		return fmt.Errorf("unknown kind %q: station or server", kind)
+	}
+	s.kind = kind
+	return nil
 }
 
 // RenewCertificate replaces the local certificate; restart the service afterwards.

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"yartc/internal/callapp"
-	"yartc/internal/proxy"
 	"yartc/internal/dashboard"
+	"yartc/internal/proxy"
 )
 
 func main() {
@@ -27,6 +27,7 @@ func run() error {
 	setup := flag.String("setup", "", "initialize from private dashboard JSON")
 	renew := flag.Bool("renew-cert", false, "replace local TLS certificate; service must be stopped")
 	uid := flag.Int("drop-uid", 0, "drop root before listening")
+	kind := flag.String("kind", dashboard.KindStation, "where the receiver runs: station (a speaker) or server (a VDS)")
 	flag.Parse()
 	if *dir == "" {
 		return fmt.Errorf("--data is required")
@@ -62,6 +63,9 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	if e = server.SetKind(*kind); e != nil {
+		return e
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	fmt.Println("STATION_API_READY")
@@ -88,6 +92,9 @@ func runCLI(dir string, args []string) error {
 			}
 			fmt.Printf("service: running\n")
 			fmt.Printf("label: %v\n", resp["label"])
+			if k, ok := resp["kind"].(string); ok && k != "" {
+				fmt.Printf("kind: %s\n", k)
+			}
 			fmt.Printf("vpn: %v (%v)\n", boolWord(resp["enabled"]), resp["phase"])
 			if addr != "" {
 				fmt.Printf("outbound: %s %s\n", mode, addr)

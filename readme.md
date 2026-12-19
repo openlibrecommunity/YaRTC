@@ -43,6 +43,32 @@ Run as root from the directory with the package:
 /data/yam/bin/yartc-station enable
 ```
 
+### server (VDS)
+
+The receiver also runs on a Linux server with systemd (amd64 or arm64), for example a VDS. Choose "Свой сервер" in the installer, or by hand:
+
+```sh
+go tool mage vds:package    # dist/YARTC-vds-linux-{amd64,arm64}.tar.gz
+```
+
+On the server, as root:
+
+```sh
+tar xzf YARTC-vds-linux-amd64.tar.gz && ./YARTC-vds-linux-amd64/install.sh
+yartc-exit setup dashboard-setup.json exit.json
+yartc-exit cloud cloud.json
+yartc-exit enable
+yartc-exit pair <public-ip>:8789
+```
+
+`yartc-exit` has the same subcommands as `yartc-station` below, and `logs` reads the journal. The service runs as the `yartc` user without capabilities and keeps its data in `/var/lib/yartc-exit`; `install.sh --remove` takes the program away, `--purge` the data too. Open TCP 8789 for the app; the media port is random and opened by the outgoing packets of the call.
+
+Things to know:
+
+- The app still asks Alice to call a speaker by its name, so the account needs a real speaker. That such a call reaches a receiver on a server instead of the speaker is not confirmed yet.
+- Traffic leaves from the server's IP. Many sites treat data-centre addresses with suspicion, and Yandex may refuse calls from some of them (registration 403).
+- The dashboard on 8789 is reachable from the internet. It is protected by the pinned certificate, a password and short pairing codes, but keep the password strong.
+
 ### android
 
 The client is a Flutter app (Material 3) over a Go core: the call and the tunnel run in the app process, bound with gomobile from [apps/android/core](apps/android/core). Android 10+ on arm64. Build with Go 1.27.3+, JDK 21, Flutter 3.50+, Android SDK Platform 36 and an NDK:

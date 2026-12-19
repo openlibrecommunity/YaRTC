@@ -1,5 +1,5 @@
 // Command installer interactively builds YaRTC and installs it on a Yandex
-// Station from scratch, over ADB or SSH.
+// Station from scratch, over ADB or SSH, or on a Linux server (VDS) over SSH.
 //
 //	go run ./cmd/yartc-installer [-adb path/to/adb] [-station ip:port]
 package main
@@ -92,8 +92,20 @@ func run(ctx context.Context, ui *prompter, adb, station string) error {
 		station: station,
 		ui:      ui,
 	}
-	ui.println(ui.paint(cyan, "YaRTC") + ui.paint(bold, " — установка на Яндекс Станцию"))
+	ui.println(ui.paint(cyan, "YaRTC") + ui.paint(bold, " — установка приёмника"))
 	ui.println(ui.paint(dim, "Файлы с токенами: "+in.private))
+	where, err := ui.choose("Куда ставить приёмник?", "Яндекс Станция (ADB или SSH)", "Свой сервер, VDS (SSH)")
+	if err != nil {
+		if ctx.Err() != nil {
+			return errInterrupted
+		}
+		return err
+	}
+	in.server = where == 1
+	device := "станции"
+	if in.server {
+		device = "сервера"
+	}
 
 	type step struct {
 		title string
@@ -103,9 +115,9 @@ func run(ctx context.Context, ui *prompter, adb, station string) error {
 	// Alice-call install on it can supply the OAuth client automatically.
 	steps := []step{
 		{"Cloud-профиль с телефона", in.phoneCloud},
-		{"Подключение к станции", in.connect},
-		{"Конфигурация станции и вход в Яндекс", in.configure},
-		{"Установка на станцию", in.deploy},
+		{"Подключение " + map[bool]string{false: "к станции", true: "к серверу"}[in.server], in.connect},
+		{"Конфигурация " + device + " и вход в Яндекс", in.configure},
+		{"Установка " + map[bool]string{false: "на станцию", true: "на сервер"}[in.server], in.deploy},
 	}
 	if !tools.bundled {
 		steps = append([]step{{"Сборка пакета", in.build}}, steps...)
@@ -134,6 +146,9 @@ type installer struct {
 	adb              string // resolved by needADB
 	ui               *prompter
 	remote           remote
+	server           bool   // a Linux server (VDS) instead of a speaker
+	sshHost          string // the host connectSSH reached
+	target           target // set by connect
 }
 
 // ---------------------------------------------------------------------------
@@ -200,8 +215,12 @@ func (in *installer) adbOutput(ctx context.Context, args ...string) (string, err
 // Build and configuration
 
 func (in *installer) build(ctx context.Context) error {
-	return in.ui.task("сборка пакета станции", func() error {
-		out, err := in.helper(ctx, []string{"go"}, "tool", "mage", "station:package").CombinedOutput()
+	name, goal := "сборка пакета станции", "station:package"
+	if in.server {
+		name, goal = "сборка пакетов сервера", "vds:package"
+	}
+	return in.ui.task(name, func() error {
+		out, err := in.helper(ctx, []string{"go"}, "tool", "mage", goal).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("mage: %w\n%s", err, strings.TrimSpace(string(out)))
 		}
@@ -299,7 +318,7 @@ func (in *installer) stationOAuthClient(ctx context.Context) (string, error) {
 	if in.remote == nil {
 		return "", nil
 	}
-	const script = `for f in /data/yam/var/local.*/dashboard.json; do
+	const script = `for f in /data/yam/var/local.*/dashboard.json ` + serverData + `/dashboard.json; do
  [ -f "$f" ] || continue
  grep -q c0ebe342af7d48fbbbfcf2d2eedb8f9e "$f" && continue
  grep -q '"client_id"' "$f" || continue
@@ -535,6 +554,9 @@ type remote interface {
 }
 
 func (in *installer) connect(ctx context.Context) error {
+	if in.server {
+		return in.connectServer(ctx)
+	}
 	choice, err := in.ui.choose("Как подключиться к станции?", "ADB", "SSH (по ключу)")
 	if err != nil {
 		return err
@@ -558,6 +580,32 @@ func (in *installer) connect(ctx context.Context) error {
 		return fmt.Errorf("на станции не найден %s: сначала установите YAM (%w)", yamRun, err)
 	}
 	in.ui.info("подключено, root есть, YAM найден")
+	in.target = stationTarget(in.tools.pkg)
+	return nil
+}
+
+// connectServer reaches a Linux server over SSH as root.
+func (in *installer) connectServer(ctx context.Context) error {
+	var err error
+	if in.remote, err = in.connectSSH(ctx); err != nil {
+		return err
+	}
+	uid, err := in.remote.Run(ctx, "id -u")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(uid) != "0" {
+		return fmt.Errorf("нужен вход под root, получен uid %s", strings.TrimSpace(uid))
+	}
+	arch, err := checkServer(ctx, in.remote)
+	if err != nil {
+		return err
+	}
+	in.target = serverTarget(in.tools.packages, arch, in.sshHost)
+	if !exists(in.target.pkg) {
+		return fmt.Errorf("нет пакета %s: соберите его (go tool mage vds:package) или возьмите установщик из релиза", in.target.pkg)
+	}
+	in.ui.info("подключено, root есть, systemd найден, архитектура %s", arch)
 	return nil
 }
 
@@ -655,10 +703,15 @@ func (in *installer) connectSSH(ctx context.Context) (remote, error) {
 	if host, _, err := net.SplitHostPort(in.station); err == nil {
 		defaultHost = host
 	}
-	host, err := in.ui.askRequired("IP станции", defaultHost)
+	label := "IP станции"
+	if in.server {
+		label, defaultHost = "IP или имя сервера", ""
+	}
+	host, err := in.ui.askRequired(label, defaultHost)
 	if err != nil {
 		return nil, err
 	}
+	in.sshHost = host
 	port, err := in.ui.ask("Порт SSH", "22")
 	if err != nil {
 		return nil, err
@@ -870,7 +923,8 @@ func (in *installer) runAll(ctx context.Context, commands []command) error {
 	return nil
 }
 func (in *installer) deploy(ctx context.Context) (err error) {
-	found, err := in.remote.Run(ctx, detectScript)
+	t := in.target
+	found, err := in.remote.Run(ctx, t.detect)
 	if err != nil {
 		return err
 	}
@@ -880,8 +934,8 @@ func (in *installer) deploy(ctx context.Context) (err error) {
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		if _, rmErr := in.remote.Run(cleanup, "rm -rf "+stageDir); rmErr != nil {
-			in.ui.warn("Удалите со станции вручную %s, там токены: %v", stageDir, rmErr)
+		if _, rmErr := in.remote.Run(cleanup, "rm -rf "+t.stage); rmErr != nil {
+			in.ui.warn("Удалите вручную %s %s, там токены: %v", t.where, t.stage, rmErr)
 		}
 	}()
 	// Upload before wiping, so a broken link leaves the old installation intact.
@@ -889,28 +943,28 @@ func (in *installer) deploy(ctx context.Context) (err error) {
 		return err
 	}
 	if found != "" {
-		in.ui.warn("На станции уже есть YaRTC:")
+		in.ui.warn("%s уже есть YaRTC:", capital(t.where))
 		in.ui.detail(found)
 		ok, err := in.ui.confirm("Безвозвратно удалить всё это (настройки, пароль, сертификат) и установить с нуля?")
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return errors.New("отменено, станция не изменена")
+			return errors.New("отменено, ничего не изменено")
 		}
-		if err := in.runAll(ctx, cleanCommands); err != nil {
+		if err := in.runAll(ctx, t.clean); err != nil {
 			return fmt.Errorf("очистка: %w", err)
 		}
-		left, err := in.remote.Run(ctx, detectScript)
+		left, err := in.remote.Run(ctx, t.detect)
 		if err != nil {
 			return err
 		}
 		if left = strings.TrimSpace(left); left != "" {
 			return fmt.Errorf("очистка не завершена, осталось:\n%s", left)
 		}
-		in.ui.info("станция очищена")
+		in.ui.info("прежняя установка удалена")
 	}
-	if err := in.runAll(ctx, installCommands); err != nil {
+	if err := in.runAll(ctx, t.install); err != nil {
 		return err
 	}
 	status, err := in.waitRunning(ctx)
@@ -919,10 +973,13 @@ func (in *installer) deploy(ctx context.Context) (err error) {
 	}
 	in.ui.detail(status)
 	if !registered(status) {
-		logs, _ := in.remote.Run(ctx, stationBin+" logs 10")
+		logs, _ := in.remote.Run(ctx, t.bin+" logs 10")
 		in.ui.detail(strings.TrimSpace(logs))
 		// 403 is about the address: the server sends it even for a garbage token.
 		if strings.Contains(logs, "registration status 403") {
+			if t.server {
+				return errors.New("приёмник установлен, но сервер звонков Яндекса отклоняет IP этого сервера (403). Аккаунт и OAuth-клиент ни при чём: Яндекс не пускает этот адрес, часто это IP дата-центров за рубежом. Попробуйте сервер в другой сети или стране")
+			}
 			return errors.New("станция установлена, но сервер звонков Яндекса сейчас отклоняет внешний IP вашей сети (403). Аккаунт и OAuth-клиент ни при чём, переустановка не поможет. Блокировка может быть временной: служба повторит вход сама, либо смените внешний IP (перезагрузка роутера, другая сеть)")
 		}
 		if strings.Contains(logs, "registration status 401") {
@@ -937,7 +994,7 @@ func (in *installer) deploy(ctx context.Context) (err error) {
 			return errInterrupted
 		}
 		in.ui.warn("Ссылка не получена: %v", err)
-		in.ui.println("Получить её позже: " + stationBin + " pair")
+		in.ui.println("Получить её позже: " + t.bin + " pair" + t.pairArg())
 	}
 	in.stationCommands()
 	return nil
@@ -946,12 +1003,17 @@ func (in *installer) deploy(ctx context.Context) (err error) {
 // stationCommands lists the handy yartc-station subcommands with the exact
 // prefix for how we connected, so the user can manage the station afterwards.
 func (in *installer) stationCommands() {
-	in.ui.println("\n" + in.ui.paint(bold, "Управление станцией."))
+	t := in.target
+	if t.server {
+		in.ui.println("\n" + in.ui.paint(bold, "Управление сервером."))
+	} else {
+		in.ui.println("\n" + in.ui.paint(bold, "Управление станцией."))
+	}
 	if a, ok := in.remote.(*adbRemote); ok {
 		in.ui.println("Команды выполняйте через adb shell:")
-		in.ui.println("  " + a.adb + " -s " + a.serial + " shell \"" + stationBin + " <команда>\"")
+		in.ui.println("  " + a.adb + " -s " + a.serial + " shell \"" + t.bin + " <команда>\"")
 	} else {
-		in.ui.println("На станции под root: " + stationBin + " <команда>")
+		in.ui.println(capital(t.where) + " под root: " + t.bin + " <команда>")
 	}
 	for _, c := range [][2]string{
 		{"status", "состояние службы и VPN"},
@@ -959,7 +1021,7 @@ func (in *installer) stationCommands() {
 		{"logs 50", "последние строки журнала"},
 		{"vpn on|off", "включить или выключить VPN"},
 		{"outbound direct", "выход в интернет напрямую (или socks5|http <host:port>)"},
-		{"password <новый>", "сменить пароль панели (https://<станция>:8789/)"},
+		{"password <новый>", "сменить пароль панели (https://<адрес>:8789/)"},
 		{"restart", "перезапустить службу"},
 	} {
 		in.ui.println("  " + in.ui.paint(cyan, c[0]) + " — " + c[1])
@@ -967,17 +1029,18 @@ func (in *installer) stationCommands() {
 }
 
 func (in *installer) uploadAll(ctx context.Context) error {
-	if _, err := in.remote.Run(ctx, "rm -rf "+stageDir+" && mkdir -p "+stageDir+" && chmod 700 "+stageDir); err != nil {
+	stage := in.target.stage
+	if _, err := in.remote.Run(ctx, "rm -rf "+stage+" && mkdir -p "+stage+" && chmod 700 "+stage); err != nil {
 		return err
 	}
 	for _, local := range []string{
-		in.tools.pkg,
+		in.target.pkg,
 		filepath.Join(in.private, "dashboard-setup.json"),
 		filepath.Join(in.private, "exit.json"),
 		filepath.Join(in.private, "cloud.json"),
 	} {
 		name := filepath.Base(local)
-		target := stageDir + "/" + name
+		target := stage + "/" + name
 		data, err := os.ReadFile(local)
 		if err != nil {
 			return err
@@ -1025,7 +1088,7 @@ func (in *installer) waitRunning(ctx context.Context) (status string, err error)
 			return "", ctx.Err()
 		case <-time.After(3 * time.Second):
 		}
-		out, err := in.remote.Run(ctx, stationBin+" status")
+		out, err := in.remote.Run(ctx, in.target.bin+" status")
 		last = strings.TrimSpace(out)
 		if err == nil && strings.Contains(out, "service: running") {
 			// A receiver that has not signed in yet gets more time.
@@ -1036,6 +1099,6 @@ func (in *installer) waitRunning(ctx context.Context) (status string, err error)
 			good = 0
 		}
 	}
-	logs, _ := in.remote.Run(ctx, "cat "+dataDir+"/manager.log; "+stationBin+" logs 30")
+	logs, _ := in.remote.Run(ctx, in.target.journal)
 	return "", fmt.Errorf("служба не запустилась\n%s\nЖурналы:\n%s", last, strings.TrimSpace(logs))
 }

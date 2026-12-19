@@ -278,8 +278,35 @@ func TestExtractTools(t *testing.T) {
 	if data, _ := os.ReadFile(got.pkg); string(data) != "pkg" || !got.bundled {
 		t.Fatalf("got %q %+v", data, got)
 	}
+	if exists(filepath.Join(got.packages, serverPackage("amd64"))) {
+		t.Fatal("a missing server package must stay missing")
+	}
 	cleanup()
 	if exists(got.pkg) {
 		t.Fatal("extracted files were not removed")
+	}
+}
+
+func TestServerTarget(t *testing.T) {
+	for in, want := range map[string]string{"x86_64\n": "amd64", "aarch64": "arm64"} {
+		if got, err := goArch(in); err != nil || got != want {
+			t.Fatalf("goArch(%q) = %q, %v", in, got, err)
+		}
+	}
+	if _, err := goArch("armv7l"); err == nil {
+		t.Fatal("armv7l has no server package")
+	}
+	s := serverTarget("dist", "arm64", "203.0.113.7")
+	if filepath.Base(s.pkg) != "YARTC-vds-linux-arm64.tar.gz" || s.pairArg() != " 203.0.113.7:8789" {
+		t.Fatalf("%+v %q", s, s.pairArg())
+	}
+	if !strings.Contains(s.install[0].script, "tar xzf YARTC-vds-linux-arm64.tar.gz && ./YARTC-vds-linux-arm64/install.sh") {
+		t.Fatal(s.install[0].script)
+	}
+	if v6 := serverTarget("dist", "amd64", "2001:db8::1"); v6.pairArg() != " [2001:db8::1]:8789" {
+		t.Fatal(v6.pairArg())
+	}
+	if st := stationTarget("p"); st.pairArg() != "" || st.bin != stationBin {
+		t.Fatalf("%+v", st)
 	}
 }

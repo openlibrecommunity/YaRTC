@@ -77,6 +77,7 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 			"heap_bytes":         mem.HeapAlloc,
 			"uptime_seconds":     int(time.Since(s.started).Seconds()),
 			"fingerprint":        s.pin,
+			"kind":               s.kind,
 		})
 		return
 

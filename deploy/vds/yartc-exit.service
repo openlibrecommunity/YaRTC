@@ -9,7 +9,7 @@ ConditionPathExists=/var/lib/yartc-exit/dashboard.json
 [Service]
 User=yartc
 Group=yartc
-ExecStart=/usr/local/libexec/yartc-exit-core --data /var/lib/yartc-exit
+ExecStart=/usr/local/libexec/yartc-exit-core --data /var/lib/yartc-exit --kind server
 Restart=on-failure
 RestartSec=3
 Environment=GOMEMLIMIT=96MiB

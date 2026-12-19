@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   server:
-    name: server (station)
+    name: receiver (station, vds)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +27,9 @@ jobs:
       - name: build and package station
         run: go tool mage station:package
 
+      - name: build and package server (vds)
+        run: go tool mage vds:package
+
       - uses: actions/upload-artifact@v4
         with:
           name: yartc-station
@@ -34,6 +37,8 @@ jobs:
             dist/YARTC-station.yampkg
             dist/YARTC-station.yampkg.sha256
             dist/yartc-station-armv7
+            dist/YARTC-vds-linux-*.tar.gz
+            dist/YARTC-vds-linux-*.tar.gz.sha256
 
   installer:
     name: installer (windows, linux)
@@ -57,7 +62,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/smoke/private" && cd "$RUNNER_TEMP/smoke"
           echo '{}' > private/dashboard-setup.json
           echo '{}' > private/exit.json
-          printf '2\n%s\n2\n' "$template" | env PATH=/usr/bin:/bin "$installer" || true
+          printf '1\n2\n%s\n2\n' "$template" | env PATH=/usr/bin:/bin "$installer" || true
           test -s private/cloud.json
 
       - uses: actions/upload-artifact@v4
