@@ -94,6 +94,17 @@ class SettingsPage extends StatelessWidget {
             value: s.keepLog,
             onChanged: (v) => set('keepLog', v),
           ),
+          const _Header('Для разработчиков'),
+          SwitchListTile(
+            secondary: const Icon(Icons.map_outlined),
+            title: const Text('Демо-режим'),
+            subtitle: const Text('Фейковые колонки и подключение для проверки карты. VPN не запускается'),
+            value: core.demo,
+            onChanged: (v) => runWithMessage(context, () async {
+              await core.setDemo(v);
+              return v ? 'Демо-режим: подключайтесь на главном экране' : 'Демо-режим выключен';
+            }),
+          ),
           const _Header('О приложении'),
           ListTile(
             leading: const Icon(Icons.system_update_outlined),

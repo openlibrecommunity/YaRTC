@@ -173,8 +173,12 @@ class _PanelState extends State<_Panel> {
                   child: Text(
                     label.toUpperCase(),
                     style: text.labelLarge?.copyWith(color: labelColor, letterSpacing: 1.2),
+                    maxLines: 1,
+                    overflow: TextOverflow.fade,
+                    softWrap: false,
                   ),
                 ),
+                const SizedBox(width: 12),
                 if (s.connected)
                   Text(
                     uptime,
@@ -218,6 +222,7 @@ class _PanelState extends State<_Panel> {
                   label: s.proxy ? 'SOCKS5 :${CoreScope.of(context).settings.socksPort}' : 'VPN',
                 ),
                 if (s.connected && !s.proxy) const _InfoChip(icon: Icons.key_outlined, label: 'Порт под паролем'),
+                if (CoreScope.of(context).demo) const _InfoChip(icon: Icons.science_outlined, label: 'Демо'),
               ],
             ),
             const SizedBox(height: 16),

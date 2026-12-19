@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' show AppLifecycleListener, Color, FileImage;
 
+import 'demo.dart';
+
 /// The accent the system UI uses: a seed colour and the palette style the
 /// system derives its scheme with (Android's ThemeStyle names).
 class SystemPalette {
@@ -256,6 +258,8 @@ class Core extends ChangeNotifier {
   void _onEvent(Object? raw) {
     final event = raw as Map<Object?, Object?>;
     switch (event['type']) {
+      case 'state' when demo:
+        break;
       case 'state':
         final next = ConnState.fromMap(event['data'] as Map<Object?, Object?>);
         final ipChanged = next.exitIp != state.exitIp;
@@ -314,6 +318,7 @@ class Core extends ChangeNotifier {
   }
 
   Future<void> _loadStations() async {
+    if (demo) return;
     final m = await _call<Map<Object?, Object?>>('profiles') ?? const {};
     stations = [for (final i in (m['items'] as List? ?? const [])) Station.fromMap(i as Map<Object?, Object?>)];
     activeStation = m['active'] as String? ?? '';
@@ -341,9 +346,90 @@ class Core extends ChangeNotifier {
 
   /// Starts the tunnel. Returns false when Android first asks for VPN consent;
   /// the service then starts once the user agrees.
-  Future<bool> connect() async => await _call<bool>('connect') ?? false;
+  Future<bool> connect() async {
+    if (demo) {
+      _demoConnect();
+      return true;
+    }
+    return await _call<bool>('connect') ?? false;
+  }
 
-  Future<void> disconnect() => _call('disconnect');
+  Future<void> disconnect() async {
+    if (demo) {
+      _demoRun++;
+      state = ConnState(status: 'Отключено', mode: settings.mode);
+      notifyListeners();
+      return;
+    }
+    await _call('disconnect');
+  }
+
+  void _requireReal() {
+    if (demo) throw StateError('В демо-режиме колонки не меняются');
+  }
+
+  // Demo mode: see DemoClient.
+
+  /// Whether the fake client stands in for the Android side.
+  bool demo = false;
+  DemoClient? _demo;
+  int _demoRun = 0;
+
+  Future<void> setDemo(bool on) async {
+    if (on == demo) return;
+    if (on && state.running) throw StateError('Сначала отключите соединение');
+    _demoRun++;
+    demo = on;
+    if (on) {
+      _demo = DemoClient();
+      stations = _demo!.list();
+      activeStation = stations.first.id;
+      state = ConnState(status: 'Отключено', mode: settings.mode);
+      notifyListeners();
+    } else {
+      _demo = null;
+      state = const ConnState();
+      await refresh();
+      state = ConnState.fromMap(await _call<Map<Object?, Object?>>('state') ?? const {});
+      notifyListeners();
+    }
+  }
+
+  /// Walks through the stages of a real connect, a little faster.
+  Future<void> _demoConnect() async {
+    final run = ++_demoRun;
+    final id = active?.id ?? '';
+    final mode = settings.mode;
+    Future<bool> step(Duration wait, ConnState next) async {
+      await Future<void>.delayed(wait);
+      if (run != _demoRun || !demo) return false;
+      state = next;
+      notifyListeners();
+      return true;
+    }
+
+    final ms = Duration(milliseconds: 900);
+    ConnState stage(String status) => ConnState(running: true, status: status, mode: mode, activeId: id);
+    if (!await step(Duration.zero, stage('Создаю защищённый канал…'))) return;
+    if (!await step(ms, stage('Сессия зарегистрирована…'))) return;
+    if (!await step(ms, stage('Соединяюсь с колонкой…'))) return;
+    final since = DateTime.now().millisecondsSinceEpoch + ms.inMilliseconds;
+    ConnState up([GeoInfo? geo]) => ConnState(
+      running: true,
+      connected: true,
+      status: 'Подключено',
+      since: since,
+      mode: mode,
+      activeId: id,
+      exitIp: geo?.ip ?? '',
+      geo: geo,
+    );
+    if (!await step(ms, up())) return;
+    final exit = _demo!.take(id);
+    if (!await step(const Duration(milliseconds: 1200), up(exit))) return;
+    // The station now shows its next exit for the following connect.
+    stations = _demo!.list();
+  }
 
   Future<void> toggle() => state.running ? disconnect() : connect();
 
@@ -360,21 +446,29 @@ class Core extends ChangeNotifier {
   // Stations
 
   Future<void> select(String id) async {
+    if (demo) {
+      activeStation = id;
+      notifyListeners();
+      return;
+    }
     await _call('setActive', {'id': id});
     await _loadStations();
   }
 
   Future<void> rename(String id, String label) async {
+    _requireReal();
     await _call('rename', {'id': id, 'label': label});
     await _loadStations();
   }
 
   Future<void> setSpeaker(String id, String speaker) async {
+    _requireReal();
     await _call('setSpeaker', {'id': id, 'speaker': speaker});
     await _loadStations();
   }
 
   Future<void> remove(String id) async {
+    _requireReal();
     await _call('removeProfile', {'id': id});
     await _loadStations();
   }
@@ -467,5 +561,6 @@ class Core extends ChangeNotifier {
 /// The message of an error from the platform side, for a snackbar.
 String errorText(Object e) {
   if (e is PlatformException) return e.message ?? e.code;
+  if (e is StateError) return e.message;
   return e.toString();
 }

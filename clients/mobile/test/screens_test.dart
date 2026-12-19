@@ -160,6 +160,35 @@ void main() {
     await shoot(tester, 'station_picker_dark', picker: true);
   });
 
+  testWidgets('demo client flies to its exit', (tester) async {
+    state = {'running': false, 'connected': false, 'status': 'Отключено'};
+    fakeAndroid(tester);
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 2.75;
+    addTearDown(tester.view.reset);
+    final core = Core();
+    await tester.pumpWidget(YartcApp(core: core));
+    await tester.pump(const Duration(milliseconds: 500));
+    await core.setDemo(true);
+    await tester.pump();
+    expect(core.stations.first.label, contains('демо'));
+    await core.connect();
+    // Channel, session, station, connected, then the exit lookup.
+    await tester.pump(const Duration(seconds: 5));
+    expect(core.state.connected, isTrue);
+    expect(core.state.geo?.city, 'Москва');
+    for (var i = 0; i < 15; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await expectLater(find.byType(YartcApp), matchesGoldenFile('goldens/demo_connected_dark.png'));
+    await core.disconnect();
+    await core.connect();
+    await tester.pump(const Duration(seconds: 5));
+    expect(core.state.geo?.city, 'Санкт-Петербург', reason: 'each connect takes the next exit');
+    await core.setDemo(false);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('settings', (tester) async {
     state = {'running': false, 'connected': false, 'status': 'Отключено'};
     fakeAndroid(tester);
