@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 /// Renders of the Yandex Station models, as the Дом с Алисой app shows them.
 /// The model is guessed from the station's or speaker's name; the Мини 3
@@ -32,21 +33,7 @@ class StationImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (server) {
-      final scheme = Theme.of(context).colorScheme;
-      return SizedBox.square(
-        dimension: size,
-        child: Center(
-          child: Container(
-            width: size * 0.84,
-            height: size * 0.84,
-            decoration: BoxDecoration(
-              color: scheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(size * 0.26),
-            ),
-            child: Icon(Icons.dns_rounded, size: size * 0.5, color: scheme.onSecondaryContainer),
-          ),
-        ),
-      );
+      return SvgPicture.asset('assets/stations/server.svg', width: size, height: size, fit: BoxFit.contain);
     }
     return Image.asset(
       stationAsset(name),

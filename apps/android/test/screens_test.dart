@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:yartc/core.dart';
 import 'package:yartc/main.dart';
 import 'package:yartc/widgets/world_map.dart';
@@ -214,7 +215,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.textContaining('Сервер'), findsOneWidget);
-    expect(find.byIcon(Icons.dns_rounded), findsOneWidget);
+    expect(find.byType(SvgPicture), findsWidgets);
     await expectLater(find.byType(YartcApp), matchesGoldenFile('goldens/demo_server_dark.png'));
     await core.disconnect();
     for (var i = 0; i < 30; i++) {

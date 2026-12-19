@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" fill="none">
+  <defs>
+    <linearGradient id="body" x1="40" y1="40" x2="150" y2="168" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5B6472"/>
+      <stop offset="1" stop-color="#2C333D"/>
+    </linearGradient>
+    <linearGradient id="top" x1="46" y1="34" x2="150" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#79828F"/>
+      <stop offset="1" stop-color="#4A525E"/>
+    </linearGradient>
+    <linearGradient id="face" x1="52" y1="56" x2="52" y2="150" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3C434E"/>
+      <stop offset="1" stop-color="#262C35"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="60" y1="60" x2="90" y2="150" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffffff" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="100" cy="176" rx="62" ry="11" fill="#000000" opacity=".18"/>
+  <!-- stacked rack units, slight 3D -->
+  <g>
+    <!-- lower unit -->
+    <path d="M46 112 L132 96 L168 112 L168 150 Q168 158 160 160 L66 176 Q54 178 50 170 L46 150 Z" fill="url(#body)"/>
+    <path d="M46 112 L132 96 L168 112 L54 128 Z" fill="url(#top)"/>
+    <path d="M54 128 L168 112 L168 150 Q168 158 160 160 L58 178 Z" fill="url(#face)"/>
+    <!-- upper unit -->
+    <path d="M46 70 L132 54 L168 70 L168 104 L54 120 Z" fill="url(#body)"/>
+    <path d="M46 70 L132 54 L168 70 L54 86 Z" fill="url(#top)"/>
+    <path d="M54 86 L168 70 L168 104 L54 120 Z" fill="url(#face)"/>
+  </g>
+  <!-- front faces detail: drive bays + LEDs on each unit -->
+  <g>
+    <!-- upper face bays -->
+    <rect x="66" y="92" width="52" height="7" rx="2" transform="skewY(-9)" fill="#1C222A"/>
+    <rect x="66" y="102" width="52" height="7" rx="2" transform="skewY(-9)" fill="#1C222A"/>
+    <circle cx="150" cy="86" r="4" fill="#7BE0A6"/>
+    <circle cx="150" cy="98" r="4" fill="#F4C64A"/>
+    <!-- lower face bays -->
+    <rect x="66" y="135" width="52" height="7" rx="2" transform="skewY(-9)" fill="#1C222A"/>
+    <rect x="66" y="145" width="52" height="7" rx="2" transform="skewY(-9)" fill="#1C222A"/>
+    <circle cx="150" cy="129" r="4" fill="#7BE0A6"/>
+    <circle cx="150" cy="141" r="4" fill="#6AA6F5"/>
+  </g>
+  <path d="M46 70 L132 54 L168 70 L54 86 Z" fill="url(#sheen)"/>
+</svg>
