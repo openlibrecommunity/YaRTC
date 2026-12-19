@@ -1,4 +1,19 @@
 // Package callmedia carries an authenticated stream over SRTP.
+//
+// The Yandex SBC that anchors the call transcodes Opus destructively, so
+// arbitrary tunnelled payloads do not survive an Opus media leg. G.711 (PCMU)
+// is a bit-exact, table-based law, so the sample bytes pass through unchanged;
+// the SBC only re-chunks the stream into fixed 160-byte (20 ms) frames. We
+// therefore treat the media leg as a continuous byte pipe (constant 64 kbit/s)
+// rather than a packet channel: a framing layer (sync word + length + CRC)
+// re-delimits our logical frames out of the re-chunked stream, and KCP runs on
+// top to provide a reliable ordered conn.
+//
+// The 64 kbit/s ceiling is fixed by G.711, so the transport minimises overhead
+// and latency to make it usable: a derived nonce prefix keeps only an 8-byte
+// counter on the wire, a larger KCP MTU amortises the fixed per-frame cost, a
+// short send queue avoids bufferbloat, and small (ACK/DNS) packets are given
+// priority so interactive traffic stays responsive under a bulk transfer.
 package callmedia
 
 import (
@@ -12,6 +27,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net"
 	"strconv"
@@ -28,7 +44,37 @@ import (
 
 const profile = "AES_CM_128_HMAC_SHA1_80"
 
-var prefix = []byte{'A', 'R', 1}
+const (
+	g711FrameBytes = 160                   // G.711 payload per 20 ms frame
+	g711Interval   = 20 * time.Millisecond // SBC-expected media cadence
+	g711TSStep     = 160                   // 8 kHz * 20 ms
+
+	kcpMTU     = 512                     // larger packets amortise per-frame overhead
+	nonceWire  = 8                       // on-wire nonce counter; prefix is derived
+	nonceFull  = 24                      // XChaCha20-Poly1305 nonce
+	aeadTag    = 16                      // Poly1305 tag
+	hiPriority = 128                     // KCP packets up to this size jump the queue
+
+	maxFramePayload = nonceWire + kcpMTU + aeadTag
+	minFramePayload = nonceWire + aeadTag
+	maxTxQueue      = 8192 // ~1 s of media; short to avoid bufferbloat, then drop
+	rxFrameQueue    = 256
+)
+
+// syncWord delimits a logical frame inside the re-chunked byte stream. It is
+// not a secret: the CRC and the AEAD open decide whether a candidate is real.
+var syncWord = []byte{0x16, 0x9e, 0x53, 0xc1}
+
+// filler keeps the media leg continuous when there is nothing to send, so the
+// SBC never injects comfort noise mid-stream. A rolling pattern reads as noise
+// (no DC tone for VAD) and never contains syncWord, so the receiver skips it.
+var filler [g711FrameBytes]byte
+
+func init() {
+	for i := range filler {
+		filler[i] = byte(i)
+	}
+}
 
 type Remote struct {
 	Address   *net.UDPAddr
@@ -86,17 +132,22 @@ type Endpoint struct {
 	key                             []byte
 	out, in                         *srtp.Context
 	seal, open                      cipher.AEAD
+	sealPrefix, openPrefix          [16]byte // derived nonce prefixes; only the counter is sent
 	remote                          *net.UDPAddr
-	writeMu                         sync.Mutex
-	noncePrefix                     [16]byte
 	nonceCounter                    uint64
 	seq                             uint16
 	timestamp, ssrc                 uint32
-	lastWrite                       time.Time
 	closeOnce                       sync.Once
 	done                            chan struct{}
 	configured                      bool
+	txMu                            sync.Mutex
+	txHi, txLo                      [][]byte // outgoing frames; hi (ACK/DNS) drains first
+	txPending                       []byte   // residual bytes of the frame being streamed
+	txQueued                        int      // bytes queued in txHi+txLo, for the cap
+	rxBuf                           []byte   // reassembly buffer, owned by receiver goroutine
+	rxFrames                        chan []byte
 	Tx, Rx, Authenticated, Rejected atomic.Uint64
+	TxBytes, RxBytes                atomic.Uint64 // tunnelled goodput, for telemetry
 }
 
 func New(localIP string) (*Endpoint, error) {
@@ -107,8 +158,8 @@ func New(localIP string) (*Endpoint, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Endpoint{socket: socket, ip: localIP, key: make([]byte, 30), done: make(chan struct{})}
-	var random [26]byte
+	e := &Endpoint{socket: socket, ip: localIP, key: make([]byte, 30), done: make(chan struct{}), rxFrames: make(chan []byte, rxFrameQueue)}
+	var random [12]byte
 	if _, err = rand.Read(e.key); err == nil {
 		_, err = rand.Read(random[:])
 	}
@@ -116,10 +167,9 @@ func New(localIP string) (*Endpoint, error) {
 		socket.Close()
 		return nil, err
 	}
-	copy(e.noncePrefix[:], random[:16])
-	e.ssrc = binary.BigEndian.Uint32(random[16:20])
-	e.timestamp = binary.BigEndian.Uint32(random[20:24])
-	e.seq = binary.BigEndian.Uint16(random[24:])
+	e.ssrc = binary.BigEndian.Uint32(random[0:4])
+	e.timestamp = binary.BigEndian.Uint32(random[4:8])
+	e.seq = binary.BigEndian.Uint16(random[8:10])
 	e.out, err = srtp.CreateContext(e.key[:16], e.key[16:], srtp.ProtectionProfileAes128CmHmacSha1_80)
 	if err != nil {
 		socket.Close()
@@ -132,7 +182,7 @@ func (e *Endpoint) SDP(tag int, mux bool) string {
 	if mux {
 		m = "a=rtcp-mux\r\n"
 	}
-	return fmt.Sprintf("v=0\r\no=- %d 1 IN IP4 %s\r\ns=AliceRTC\r\nc=IN IP4 %s\r\nt=0 0\r\nm=audio %d RTP/SAVP 96\r\na=rtpmap:96 opus/48000/2\r\na=fmtp:96 useinbandfec=1\r\na=sendrecv\r\na=crypto:%d %s inline:%s\r\n%s", time.Now().Unix(), e.ip, e.ip, e.socket.LocalAddr().(*net.UDPAddr).Port, tag, profile, base64.StdEncoding.EncodeToString(e.key), m)
+	return fmt.Sprintf("v=0\r\no=- %d 1 IN IP4 %s\r\ns=AliceRTC\r\nc=IN IP4 %s\r\nt=0 0\r\nm=audio %d RTP/SAVP 0\r\na=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na=sendrecv\r\na=crypto:%d %s inline:%s\r\n%s", time.Now().Unix(), e.ip, e.ip, e.socket.LocalAddr().(*net.UDPAddr).Port, tag, profile, base64.StdEncoding.EncodeToString(e.key), m)
 }
 func derive(key []byte, session, label string) []byte {
 	h := hmac.New(sha256.New, key)
@@ -164,6 +214,8 @@ func (e *Endpoint) Stream(ctx context.Context, remote Remote, key []byte, sessio
 	if err != nil {
 		return nil, err
 	}
+	copy(e.sealPrefix[:], derive(key, sessionID, outgoing+"-nonce"))
+	copy(e.openPrefix[:], derive(key, sessionID, incoming+"-nonce"))
 	conv := binary.LittleEndian.Uint32(derive(key, sessionID, "conversation")[:4])
 	if conv == 0 {
 		conv = 1
@@ -174,9 +226,9 @@ func (e *Endpoint) Stream(ctx context.Context, remote Remote, key []byte, sessio
 	}
 	conn.SetStreamMode(true)
 	conn.SetNoDelay(1, 20, 2, 1)
-	conn.SetWindowSize(64, 64)
+	conn.SetWindowSize(64, 128)
 	conn.SetACKNoDelay(true)
-	conn.SetMtu(900)
+	conn.SetMtu(kcpMTU)
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -184,7 +236,8 @@ func (e *Endpoint) Stream(ctx context.Context, remote Remote, key []byte, sessio
 		case <-e.done:
 		}
 	}()
-	go e.keepalive()
+	go e.sender()
+	go e.receiver()
 	deadline := time.Now().Add(20 * time.Second)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
@@ -232,73 +285,124 @@ func writeFull(w io.Writer, b []byte) error {
 	}
 	return nil
 }
-func (e *Endpoint) keepalive() {
-	t := time.NewTicker(40 * time.Millisecond)
+
+// pullFrameLocked returns the next frame to stream, preferring the hi-priority
+// queue so ACK/DNS-sized packets overtake a bulk transfer. Caller holds txMu.
+func (e *Endpoint) pullFrameLocked() []byte {
+	if len(e.txHi) > 0 {
+		f := e.txHi[0]
+		e.txHi = e.txHi[1:]
+		e.txQueued -= len(f)
+		return f
+	}
+	if len(e.txLo) > 0 {
+		f := e.txLo[0]
+		e.txLo = e.txLo[1:]
+		e.txQueued -= len(f)
+		return f
+	}
+	return nil
+}
+
+// sender paces a constant 64 kbit/s PCMU stream: one 160-byte frame every
+// 20 ms, filled from the priority queues and padded with filler when idle.
+// Whole frames are committed to txPending before transmit, so a frame is never
+// split mid-stream by a higher-priority one.
+func (e *Endpoint) sender() {
+	t := time.NewTicker(g711Interval)
 	defer t.Stop()
+	out := make([]byte, g711FrameBytes)
 	for {
 		select {
 		case <-e.done:
 			return
 		case <-t.C:
-			e.writeMu.Lock()
-			if time.Since(e.lastWrite) > 60*time.Millisecond {
-				_ = e.sendLocked([]byte{0xf8, 0xff, 0xfe})
+			e.txMu.Lock()
+			for len(e.txPending) < g711FrameBytes {
+				f := e.pullFrameLocked()
+				if f == nil {
+					break
+				}
+				e.txPending = append(e.txPending, f...)
 			}
-			e.writeMu.Unlock()
+			if len(e.txPending) < g711FrameBytes {
+				e.txPending = append(e.txPending, filler[:g711FrameBytes-len(e.txPending)]...)
+			}
+			copy(out, e.txPending[:g711FrameBytes])
+			e.txPending = e.txPending[g711FrameBytes:]
+			if len(e.txPending) == 0 {
+				e.txPending = nil
+			}
+			e.txMu.Unlock()
+			packet := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 0, SequenceNumber: e.seq, Timestamp: e.timestamp, SSRC: e.ssrc}, Payload: out}
+			e.seq++
+			e.timestamp += g711TSStep
+			raw, err := packet.Marshal()
+			if err != nil {
+				continue
+			}
+			encrypted, err := e.out.EncryptRTP(nil, raw, nil)
+			if err != nil {
+				continue
+			}
+			if _, err = e.socket.WriteToUDP(encrypted, e.remote); err == nil {
+				e.Tx.Add(1)
+			}
 		}
 	}
 }
-func (e *Endpoint) sendLocked(payload []byte) error {
-	if elapsed := time.Since(e.lastWrite); elapsed < 10*time.Millisecond {
-		t := time.NewTimer(10*time.Millisecond - elapsed)
-		select {
-		case <-e.done:
-			t.Stop()
-			return net.ErrClosed
-		case <-t.C:
-		}
-	}
-	packet := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 96, SequenceNumber: e.seq, Timestamp: e.timestamp, SSRC: e.ssrc}, Payload: payload}
-	e.seq++
-	e.timestamp += 960
-	raw, err := packet.Marshal()
-	if err != nil {
-		return err
-	}
-	encrypted, err := e.out.EncryptRTP(nil, raw, nil)
-	if err != nil {
-		return err
-	}
-	_, err = e.socket.WriteToUDP(encrypted, e.remote)
-	if err == nil {
-		e.Tx.Add(1)
-		e.lastWrite = time.Now()
-	}
-	return err
+
+// encodeFrame wraps one sealed payload: sync | len(2) | payload | crc32(4),
+// where crc covers len||payload.
+func encodeFrame(payload []byte) []byte {
+	out := make([]byte, 0, len(syncWord)+2+len(payload)+4)
+	out = append(out, syncWord...)
+	out = binary.BigEndian.AppendUint16(out, uint16(len(payload)))
+	out = append(out, payload...)
+	crc := crc32.ChecksumIEEE(out[len(syncWord):])
+	return binary.BigEndian.AppendUint32(out, crc)
 }
+
 func (e *Endpoint) WriteTo(p []byte, addr net.Addr) (int, error) {
-	if len(p) > 1100 || e.remote == nil || addr.String() != e.remote.String() {
-		return 0, errors.New("invalid call packet destination or size")
+	if e.remote == nil || addr.String() != e.remote.String() {
+		return 0, errors.New("invalid call packet destination")
 	}
-	e.writeMu.Lock()
-	defer e.writeMu.Unlock()
-	var nonce [24]byte
-	copy(nonce[:16], e.noncePrefix[:])
-	binary.BigEndian.PutUint64(nonce[16:], e.nonceCounter)
+	if len(p) > kcpMTU {
+		return 0, errors.New("call packet exceeds MTU")
+	}
+	e.txMu.Lock()
+	defer e.txMu.Unlock()
+	if e.txQueued > maxTxQueue {
+		return len(p), nil // link saturated; drop and let KCP retransmit
+	}
+	var wire [nonceWire]byte
+	binary.BigEndian.PutUint64(wire[:], e.nonceCounter)
 	e.nonceCounter++
-	payload := append(append([]byte{}, prefix...), nonce[:]...)
-	payload = e.seal.Seal(payload, nonce[:], p, prefix)
-	if err := e.sendLocked(payload); err != nil {
-		return 0, err
+	var nonce [nonceFull]byte
+	copy(nonce[:16], e.sealPrefix[:])
+	copy(nonce[16:], wire[:])
+	payload := append([]byte{}, wire[:]...)
+	payload = e.seal.Seal(payload, nonce[:], p, nil)
+	frame := encodeFrame(payload)
+	if len(p) <= hiPriority {
+		e.txHi = append(e.txHi, frame)
+	} else {
+		e.txLo = append(e.txLo, frame)
 	}
+	e.txQueued += len(frame)
+	e.TxBytes.Add(uint64(len(p)))
 	return len(p), nil
 }
-func (e *Endpoint) ReadFrom(p []byte) (int, net.Addr, error) {
-	buffer := make([]byte, 4096)
+
+// receiver owns the socket and rxBuf: it decrypts each inbound PCMU frame,
+// appends the sample bytes to the reassembly buffer, and extracts whole
+// logical frames into rxFrames.
+func (e *Endpoint) receiver() {
+	buffer := make([]byte, 2048)
 	for {
 		n, source, err := e.socket.ReadFromUDP(buffer)
 		if err != nil {
-			return 0, nil, err
+			return
 		}
 		if !source.IP.Equal(e.remote.IP) {
 			continue
@@ -312,21 +416,78 @@ func (e *Endpoint) ReadFrom(p []byte) (int, net.Addr, error) {
 		if packet.Unmarshal(raw) != nil {
 			continue
 		}
-		b := packet.Payload
-		if len(b) < 3+24+16 || !bytes.Equal(b[:3], prefix) {
+		e.rxBuf = append(e.rxBuf, packet.Payload...)
+		e.extract()
+	}
+}
+
+// extract pulls every complete, CRC-valid logical frame out of rxBuf, skipping
+// filler and any bytes corrupted by frame loss until the next valid sync.
+func (e *Endpoint) extract() {
+	for {
+		i := bytes.Index(e.rxBuf, syncWord)
+		if i < 0 {
+			if n := len(e.rxBuf); n > len(syncWord)-1 {
+				e.rxBuf = e.rxBuf[n-(len(syncWord)-1):] // keep a possible partial sync
+			}
+			return
+		}
+		if i > 0 {
+			e.rxBuf = e.rxBuf[i:]
+		}
+		if len(e.rxBuf) < len(syncWord)+2 {
+			return
+		}
+		ln := int(binary.BigEndian.Uint16(e.rxBuf[len(syncWord) : len(syncWord)+2]))
+		if ln < minFramePayload || ln > maxFramePayload {
+			e.rxBuf = e.rxBuf[1:] // false sync
 			continue
 		}
-		plain, err := e.open.Open(nil, b[3:27], b[27:], prefix)
-		if err != nil {
-			e.Rejected.Add(1)
+		total := len(syncWord) + 2 + ln + 4
+		if len(e.rxBuf) < total {
+			if len(e.rxBuf) > maxFramePayload+32 {
+				e.rxBuf = e.rxBuf[1:] // stale sync that never completes
+				continue
+			}
+			return
+		}
+		body := e.rxBuf[len(syncWord) : len(syncWord)+2+ln]
+		want := binary.BigEndian.Uint32(e.rxBuf[len(syncWord)+2+ln : total])
+		if crc32.ChecksumIEEE(body) != want {
+			e.rxBuf = e.rxBuf[1:] // false sync or corrupted frame
 			continue
 		}
-		if len(plain) > len(p) {
-			return 0, nil, io.ErrShortBuffer
+		payload := append([]byte{}, e.rxBuf[len(syncWord)+2:len(syncWord)+2+ln]...)
+		select {
+		case e.rxFrames <- payload:
+		default: // reader is behind; drop and let KCP retransmit
 		}
-		copy(p, plain)
-		e.Authenticated.Add(1)
-		return len(plain), e.remote, nil
+		e.rxBuf = e.rxBuf[total:]
+	}
+}
+
+func (e *Endpoint) ReadFrom(p []byte) (int, net.Addr, error) {
+	for {
+		select {
+		case <-e.done:
+			return 0, nil, net.ErrClosed
+		case payload := <-e.rxFrames:
+			var nonce [nonceFull]byte
+			copy(nonce[:16], e.openPrefix[:])
+			copy(nonce[16:], payload[:nonceWire])
+			plain, err := e.open.Open(nil, nonce[:], payload[nonceWire:], nil)
+			if err != nil {
+				e.Rejected.Add(1)
+				continue
+			}
+			if len(plain) > len(p) {
+				continue
+			}
+			copy(p, plain)
+			e.Authenticated.Add(1)
+			e.RxBytes.Add(uint64(len(plain)))
+			return len(plain), e.remote, nil
+		}
 	}
 }
 func (e *Endpoint) Close() error {
