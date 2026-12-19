@@ -46,6 +46,15 @@ class HomePage extends StatelessWidget {
             child: WorldMap(
               target: place != null && place.located ? MapPoint(place.lat, place.lon) : null,
               dotColor: s.running ? colors.color : scheme.error,
+              // While disconnected the map is for looking around and picking a station.
+              interactive: !s.running,
+              markers: [
+                for (final st in core.stations)
+                  if (st.geo?.located ?? false)
+                    MapMarker(st.id, MapPoint(st.geo!.lat, st.geo!.lon), selected: st.id == core.active?.id),
+              ],
+              onTapRegion: (region) => _pickIn(context, core, region),
+              onTapMarker: (id) => _pick(context, core, core.stations.firstWhere((s) => s.id == id)),
             ),
           ),
           // Keeps the status bar and the avatar readable over the map.
@@ -79,6 +88,32 @@ class HomePage extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// Picks the station in a region tapped on the map, or asks which one when
+  /// there are several.
+  static void _pickIn(BuildContext context, Core core, MapRegion? region) {
+    final map = MapData.loaded;
+    if (region == null || map == null) return;
+    final here = [
+      for (final s in core.stations)
+        if ((s.geo?.located ?? false) && map.regionAt(MapPoint(s.geo!.lat, s.geo!.lon)) == region) s,
+    ];
+    if (here.isEmpty) {
+      showMessage(context, '${region.name}: здесь нет колонок');
+    } else if (here.length == 1) {
+      _pick(context, core, here.single);
+    } else {
+      chooseStation(context, only: here, title: region.name);
+    }
+  }
+
+  static void _pick(BuildContext context, Core core, Station s) {
+    if (s.id == core.active?.id) return;
+    runWithMessage(context, () async {
+      await core.select(s.id);
+      return 'Выбрана «${s.label}»';
+    });
   }
 
   /// What the map and the panel show: see [HomePage].
@@ -292,9 +327,9 @@ class _StationButton extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(s?.label ?? 'Колонка не выбрана', style: text.titleMedium, overflow: TextOverflow.ellipsis),
-                    if (s != null && s.speaker.isNotEmpty)
+                    if (s != null && (s.speaker.isNotEmpty || _regionOf(s) != null))
                       Text(
-                        'звонок на «${s.speaker}»',
+                        [?_regionOf(s), if (s.speaker.isNotEmpty) 'звонок на «${s.speaker}»'].join(' · '),
                         style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -308,6 +343,12 @@ class _StationButton extends StatelessWidget {
       ),
     );
   }
+}
+
+String? _regionOf(Station s) {
+  final geo = s.geo;
+  if (geo == null || !geo.located) return null;
+  return MapData.loaded?.regionAt(MapPoint(geo.lat, geo.lon))?.name;
 }
 
 class _ConnectButton extends StatelessWidget {

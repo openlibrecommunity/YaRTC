@@ -125,8 +125,9 @@ Future<String?> askText(
   );
 }
 
-/// Bottom sheet that lists the paired stations to choose the active one.
-Future<void> chooseStation(BuildContext context) {
+/// Bottom sheet that lists the paired stations to choose the active one;
+/// [only] narrows it to some of them (those in a region tapped on the map).
+Future<void> chooseStation(BuildContext context, {List<Station>? only, String? title}) {
   return showModalBottomSheet<void>(
     context: context,
     builder: (sheetContext) {
@@ -137,9 +138,9 @@ Future<void> chooseStation(BuildContext context) {
           children: [
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Text('Через какую колонку', style: Theme.of(sheetContext).textTheme.titleLarge),
+              child: Text(title ?? 'Через какую колонку', style: Theme.of(sheetContext).textTheme.titleLarge),
             ),
-            for (final s in core.stations)
+            for (final s in only ?? core.stations)
               ListTile(
                 contentPadding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
                 leading: Stack(
@@ -165,14 +166,15 @@ Future<void> chooseStation(BuildContext context) {
                   });
                 },
               ),
-            ListTile(
-              leading: const Icon(Icons.add),
-              title: const Text('Добавить колонку'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                addStation(context);
-              },
-            ),
+            if (only == null)
+              ListTile(
+                leading: const Icon(Icons.add),
+                title: const Text('Добавить колонку'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  addStation(context);
+                },
+              ),
             const SizedBox(height: 8),
           ],
         ),

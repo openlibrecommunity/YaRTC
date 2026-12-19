@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yartc/core.dart';
 import 'package:yartc/main.dart';
+import 'package:yartc/widgets/world_map.dart';
 
 const core = MethodChannel('yartc/core');
 const events = MethodChannel('yartc/events');
@@ -182,9 +183,23 @@ void main() {
     }
     await expectLater(find.byType(YartcApp), matchesGoldenFile('goldens/demo_connected_dark.png'));
     await core.disconnect();
+    await core.select('demo-max');
     await core.connect();
     await tester.pump(const Duration(seconds: 5));
-    expect(core.state.geo?.city, 'Санкт-Петербург', reason: 'each connect takes the next exit');
+    expect(core.state.geo?.city, 'Новосибирск');
+    await core.disconnect();
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final map = MapData.loaded;
+    expect(map, isNotNull, reason: 'loaded by the map on screen');
+    expect(
+      map!.regionAt(const MapPoint(55.7558, 37.6173))?.name,
+      'Москва',
+      reason: 'the city, not the oblast around it',
+    );
+    expect(map.regionAt(const MapPoint(55.0302, 82.9204))?.name, contains('Новосибирск'));
+    await expectLater(find.byType(YartcApp), matchesGoldenFile('goldens/demo_map_dark.png'));
     await core.setDemo(false);
     await tester.pumpWidget(const SizedBox());
   });

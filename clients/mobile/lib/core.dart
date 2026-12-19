@@ -425,10 +425,7 @@ class Core extends ChangeNotifier {
       geo: geo,
     );
     if (!await step(ms, up())) return;
-    final exit = _demo!.take(id);
-    if (!await step(const Duration(milliseconds: 1200), up(exit))) return;
-    // The station now shows its next exit for the following connect.
-    stations = _demo!.list();
+    await step(const Duration(milliseconds: 1200), up(_demo!.exitOf(id)));
   }
 
   Future<void> toggle() => state.running ? disconnect() : connect();
