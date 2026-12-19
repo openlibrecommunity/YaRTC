@@ -25,4 +25,5 @@ flutter:
     - assets/world.bin
     - assets/regions.bin
     - assets/plus.svg
+    - assets/flags/
     - assets/stations/

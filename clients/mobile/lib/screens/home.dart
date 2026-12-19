@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core.dart';
 import '../main.dart';
 import '../theme.dart';
+import '../widgets/flag.dart';
 import '../widgets/station_image.dart';
 import '../widgets/world_map.dart';
 import 'account.dart';
@@ -166,14 +167,14 @@ class _PanelState extends State<_Panel> {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final colors = StatusColors.of(context, connected: s.connected, connecting: s.connecting);
+    // Only a running tunnel has a state to tell; disconnected, the map says enough.
     final (label, labelColor) = s.connected
         ? (s.proxy ? 'Прокси работает' : 'Соединение защищено', colors.color)
-        : s.connecting
-        ? ('Подключение', colors.color)
-        : ('Соединение не защищено', scheme.error);
+        : ('Подключение', colors.color);
     final title = place == null
         ? (s.connected ? 'Определяю местоположение…' : (s.running ? s.status : 'Ваше местоположение'))
-        : [if (place.flag.isNotEmpty) place.flag, place.place].join('  ');
+        : place.place;
+    final flag = place?.countryCode ?? '';
     final details = [
       if (place != null && place.ip.isNotEmpty) place.ip,
       if (place != null && place.org.isNotEmpty) place.org,
@@ -187,53 +188,59 @@ class _PanelState extends State<_Panel> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 250),
-                  child: s.connecting
-                      ? SizedBox.square(
-                          key: const ValueKey('spin'),
-                          dimension: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: labelColor),
-                        )
-                      : Icon(
-                          s.connected ? Icons.lock : Icons.lock_open,
-                          key: ValueKey(s.connected),
-                          size: 16,
-                          color: labelColor,
-                        ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    label.toUpperCase(),
-                    style: text.labelLarge?.copyWith(color: labelColor, letterSpacing: 1.2),
-                    maxLines: 1,
-                    overflow: TextOverflow.fade,
-                    softWrap: false,
+            if (s.running) ...[
+              Row(
+                children: [
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 250),
+                    child: s.connecting
+                        ? SizedBox.square(
+                            key: const ValueKey('spin'),
+                            dimension: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: labelColor),
+                          )
+                        : Icon(
+                            s.connected ? Icons.lock : Icons.lock_open,
+                            key: ValueKey(s.connected),
+                            size: 16,
+                            color: labelColor,
+                          ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                if (s.connected)
-                  Text(
-                    uptime,
-                    style: text.labelLarge?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label.toUpperCase(),
+                      style: text.labelLarge?.copyWith(color: labelColor, letterSpacing: 1.2),
+                      maxLines: 1,
+                      overflow: TextOverflow.fade,
+                      softWrap: false,
                     ),
                   ),
-              ],
-            ),
-            const SizedBox(height: 10),
+                  const SizedBox(width: 12),
+                  if (s.connected)
+                    Text(
+                      uptime,
+                      style: text.labelLarge?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 300),
-              child: Text(
-                title,
-                key: ValueKey(title),
-                style: text.headlineSmall,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+              layoutBuilder: (current, previous) =>
+                  Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
+              child: Row(
+                key: ValueKey('$flag $title'),
+                children: [
+                  if (flag.isNotEmpty) ...[Flag(flag, size: 30), const SizedBox(width: 12)],
+                  Expanded(
+                    child: Text(title, style: text.headlineSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ),
+                ],
               ),
             ),
             if (details.isNotEmpty) ...[

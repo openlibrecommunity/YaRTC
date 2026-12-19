@@ -118,6 +118,11 @@ class SettingsPage extends StatelessWidget {
             subtitle: const Text('openlibrecommunity/YaRTC'),
             onTap: () => core.openUrl('https://github.com/openlibrecommunity/YaRTC'),
           ),
+          const ListTile(
+            leading: Icon(Icons.public),
+            title: Text('Карта и флаги'),
+            subtitle: Text('Natural Earth (общественное достояние) · флаги Twemoji, © Twitter и авторы, CC BY 4.0'),
+          ),
           ListTile(
             leading: const Icon(Icons.send_outlined),
             title: const Text('Telegram'),
