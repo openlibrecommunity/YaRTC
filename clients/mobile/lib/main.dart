@@ -7,7 +7,6 @@ import 'core.dart';
 import 'screens/home.dart';
 import 'screens/login.dart';
 import 'screens/settings.dart';
-import 'screens/stations.dart';
 import 'theme.dart';
 
 void main() {
@@ -34,12 +33,15 @@ class YartcApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return CoreScope(
       core: core,
-      child: MaterialApp(
-        title: 'YaRTC',
-        debugShowCheckedModeBanner: false,
-        theme: buildTheme(Brightness.light),
-        darkTheme: buildTheme(Brightness.dark),
-        home: const Shell(),
+      child: ValueListenableBuilder<Color?>(
+        valueListenable: core.systemSeed,
+        builder: (context, systemSeed, _) => MaterialApp(
+          title: 'YaRTC',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(Brightness.light, systemSeed: systemSeed),
+          darkTheme: buildTheme(Brightness.dark, systemSeed: systemSeed),
+          home: const Shell(),
+        ),
       ),
     );
   }
@@ -89,7 +91,7 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    const pages = [HomePage(), StationsPage(), SettingsPage()];
+    const pages = [HomePage(), SettingsPage()];
     return PopScope(
       canPop: tab == 0,
       onPopInvokedWithResult: (didPop, _) {
@@ -110,11 +112,6 @@ class _ShellState extends State<Shell> {
               icon: Icon(Icons.shield_outlined),
               selectedIcon: Icon(Icons.shield),
               label: 'Подключение',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.speaker_outlined),
-              selectedIcon: Icon(Icons.speaker),
-              label: 'Колонки',
             ),
             NavigationDestination(
               icon: Icon(Icons.settings_outlined),

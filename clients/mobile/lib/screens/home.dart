@@ -17,7 +17,7 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final core = CoreScope.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('YaRTC'), actions: const [AccountButton(), SizedBox(width: 8)]),
+      appBar: AppBar(actions: const [AccountButton(), SizedBox(width: 8)]),
       body: !core.loaded
           ? const Center(child: CircularProgressIndicator())
           : core.stations.isEmpty

@@ -141,7 +141,19 @@ class MainActivity : FlutterActivity() {
    "setSpeaker" -> background(result) { ProfileStore.setSpeaker(this, call.argument<String>("id")!!, call.argument<String>("speaker") ?: ""); null }
    "removeProfile" -> background(result) { requireIdle(); ProfileStore.remove(this, call.argument<String>("id")!!); null }
 
-   "account" -> background(result) { accountMap() }
+   "account" -> background(result) {
+    val map = accountMap()
+    // Accounts signed in before the avatar could be fetched get another try,
+    // once per launch; the UI reloads the account when it lands.
+    if (map != null && map["avatar"] == null && !avatarTried) {
+     avatarTried = true
+     executor.execute {
+      try { if (AccountStore.refreshProfile(this)) emit("account", null) } catch (_: Exception) {}
+     }
+    }
+    map
+   }
+   "systemColors" -> result.success(systemColors())
    "logout" -> background(result) { requireIdle(); AccountStore.clear(this); null }
    "loginStart" -> background(result) {
     requireIdle()
@@ -320,6 +332,17 @@ class MainActivity : FlutterActivity() {
   )
  }
 
+ @Volatile private var avatarTried = false
+
+ /**
+  * Material You (Monet) seed on Android 12+: the wallpaper accent the system
+  * palette is built from, or null where there is none.
+  */
+ private fun systemColors(): Map<String, Any?>? {
+  if (Build.VERSION.SDK_INT < 31) return null
+  return mapOf("seed" to getColor(android.R.color.system_accent1_500))
+ }
+
  private fun accountMap(): Map<String, Any?>? {
   val profile = AccountStore.load(this) ?: return null
   val avatar = AccountStore.avatarFile(this)
@@ -328,6 +351,7 @@ class MainActivity : FlutterActivity() {
    "displayName" to profile.displayName,
    "hasPlus" to profile.hasPlus,
    "avatar" to if (avatar.isFile) avatar.absolutePath else null,
+   "avatarStamp" to if (avatar.isFile) avatar.lastModified() else 0L,
    "cloudSent" to SettingsStore.cloudSent(this),
   )
  }

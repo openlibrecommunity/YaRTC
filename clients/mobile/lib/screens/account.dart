@@ -32,14 +32,18 @@ class Avatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final file = account.avatar == null ? null : File(account.avatar!);
+    final path = account.avatar;
+    final file = path == null ? null : File(path);
+    final hasImage = file != null && file.existsSync();
     final initial = account.displayName.isEmpty ? '?' : account.displayName.characters.first.toUpperCase();
     final avatar = CircleAvatar(
+      key: ValueKey(account.avatarStamp),
       radius: radius,
       backgroundColor: scheme.primaryContainer,
       foregroundColor: scheme.onPrimaryContainer,
-      backgroundImage: file != null && file.existsSync() ? FileImage(file) : null,
-      child: file == null ? Text(initial) : null,
+      backgroundImage: hasImage ? FileImage(file) : null,
+      onBackgroundImageError: hasImage ? (_, _) {} : null,
+      child: hasImage ? null : Text(initial, style: TextStyle(fontSize: radius * 0.9)),
     );
     if (!account.hasPlus) return avatar;
     return Container(

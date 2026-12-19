@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart' show Color, FileImage;
 
 /// Where the tunnel exits, as ipinfo.io or ipwho.is see it through the core.
 class GeoInfo {
@@ -104,7 +106,7 @@ class Station {
 }
 
 class Account {
-  const Account(this.login, this.displayName, this.hasPlus, this.avatar, this.cloudSent);
+  const Account(this.login, this.displayName, this.hasPlus, this.avatar, this.cloudSent, [this.avatarStamp = 0]);
 
   factory Account.fromMap(Map<Object?, Object?> m) => Account(
     m['login'] as String? ?? '',
@@ -112,6 +114,7 @@ class Account {
     m['hasPlus'] as bool? ?? false,
     m['avatar'] as String?,
     m['cloudSent'] as bool? ?? false,
+    (m['avatarStamp'] as num?)?.toInt() ?? 0,
   );
 
   final String login;
@@ -119,6 +122,9 @@ class Account {
   final bool hasPlus;
   final String? avatar;
   final bool cloudSent;
+
+  /// Modification time of the avatar file; changes when a new one is saved.
+  final int avatarStamp;
 }
 
 class Settings {
@@ -217,13 +223,24 @@ class Core extends ChangeNotifier {
         _pairLinks.add(event['data'] as String);
       case 'toast':
         _toasts.add(event['data'] as String);
+      case 'account':
+        _loadAccount();
     }
   }
 
   Future<T?> _call<T>(String method, [Map<String, Object?>? args]) => _methods.invokeMethod<T>(method, args);
 
+  /// Material You seed from the wallpaper (Android 12+), null for the brand colour.
+  final systemSeed = ValueNotifier<Color?>(null);
+
+  Future<void> _loadSystemColors() async {
+    final m = await _call<Map<Object?, Object?>>('systemColors');
+    final seed = (m?['seed'] as num?)?.toInt();
+    systemSeed.value = seed == null ? null : Color(seed);
+  }
+
   Future<void> refresh() async {
-    await Future.wait([_loadStations(), _loadAccount(), _loadSettings()]);
+    await Future.wait([_loadStations(), _loadAccount(), _loadSettings(), _loadSystemColors()]);
     version = await _call<String>('version') ?? '';
     loaded = true;
     notifyListeners();
@@ -238,7 +255,13 @@ class Core extends ChangeNotifier {
 
   Future<void> _loadAccount() async {
     final m = await _call<Map<Object?, Object?>>('account');
-    account = m == null ? null : Account.fromMap(m);
+    final next = m == null ? null : Account.fromMap(m);
+    final path = next?.avatar;
+    // The file keeps its path when replaced; drop the decoded copy.
+    if (path != null && next!.avatarStamp != account?.avatarStamp) {
+      await FileImage(File(path)).evict();
+    }
+    account = next;
     notifyListeners();
   }
 

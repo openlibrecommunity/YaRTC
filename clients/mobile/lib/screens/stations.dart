@@ -6,62 +6,6 @@ import '../main.dart';
 
 /// Paired stations: pick the active one, rename, choose the speaker to call,
 /// remove; add new ones from a link or a file.
-class StationsPage extends StatelessWidget {
-  const StationsPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final core = CoreScope.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Колонки')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => addStation(context),
-        icon: const Icon(Icons.add),
-        label: const Text('Добавить'),
-      ),
-      body: core.stations.isEmpty
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(
-                  'Колонок пока нет. Отсканируйте QR-код из установщика или добавьте ссылку вручную.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: scheme.onSurfaceVariant),
-                ),
-              ),
-            )
-          : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-              itemCount: core.stations.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (context, i) {
-                final s = core.stations[i];
-                final active = s.id == core.active?.id;
-                return Card.filled(
-                  color: active ? scheme.secondaryContainer : scheme.surfaceContainer,
-                  clipBehavior: Clip.antiAlias,
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
-                    leading: Icon(
-                      active ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                      color: active ? scheme.primary : scheme.onSurfaceVariant,
-                    ),
-                    title: Text(s.label),
-                    subtitle: Text(_details(s).ifEmpty(active ? 'Выбрана' : 'Нажмите, чтобы выбрать')),
-                    onTap: () => runWithMessage(context, () async {
-                      await core.select(s.id);
-                      return null;
-                    }),
-                    trailing: _StationMenu(station: s),
-                  ),
-                );
-              },
-            ),
-    );
-  }
-}
-
 class _StationMenu extends StatelessWidget {
   const _StationMenu({required this.station});
   final Station station;
@@ -196,9 +140,11 @@ Future<void> chooseStation(BuildContext context) {
             ),
             for (final s in core.stations)
               ListTile(
+                contentPadding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
                 leading: Icon(s.id == core.active?.id ? Icons.radio_button_checked : Icons.radio_button_unchecked),
                 title: Text(s.label),
-                subtitle: s.exitIp.isEmpty ? null : Text('IP ${s.exitIp}'),
+                subtitle: _details(s).isEmpty ? null : Text(_details(s)),
+                trailing: _StationMenu(station: s),
                 onTap: () async {
                   Navigator.pop(sheetContext);
                   await runWithMessage(context, () async {
@@ -274,7 +220,3 @@ Future<void> addStation(BuildContext context) {
 
 String _details(Station s) =>
     [if (s.exitIp.isNotEmpty) 'IP ${s.exitIp}', if (s.speaker.isNotEmpty) 'звонок на «${s.speaker}»'].join(' · ');
-
-extension on String {
-  String ifEmpty(String other) => isEmpty ? other : this;
-}

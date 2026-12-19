@@ -10,6 +10,20 @@ import '../widgets/qr.dart';
 /// another device and as a button for this one, and polls until Yandex
 /// confirms. Returns whether the account is signed in.
 Future<bool> signIn(BuildContext context) async {
+  // A second tap while the link is being fetched or the sheet is open would
+  // stack another sheet and replace the login session of the first.
+  if (_signingIn) return false;
+  _signingIn = true;
+  try {
+    return await _signIn(context);
+  } finally {
+    _signingIn = false;
+  }
+}
+
+bool _signingIn = false;
+
+Future<bool> _signIn(BuildContext context) async {
   final core = CoreScope.read(context);
   if (core.state.running) {
     showMessage(context, 'Сначала отключите соединение');

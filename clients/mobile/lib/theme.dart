@@ -1,10 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Brand seed: the violet of Alice. Everything else is derived by Material 3.
+/// Brand seed: the violet of Alice, used where the system has no Material You
+/// palette (Android 10–11). Everything else is derived by Material 3.
 const seed = Color(0xFF6C47FF);
 
-ThemeData buildTheme(Brightness brightness) {
-  final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+/// [systemSeed] is the wallpaper accent from Android 12+; the scheme is then
+/// built the way the system builds its own (tonal spot), so the app matches
+/// the shade, the launcher and other Material You apps.
+ThemeData buildTheme(Brightness brightness, {Color? systemSeed}) {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: systemSeed ?? seed,
+    brightness: brightness,
+    dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
+  );
   final base = ThemeData(colorScheme: scheme, useMaterial3: true, brightness: brightness);
   return base.copyWith(
     scaffoldBackgroundColor: scheme.surface,

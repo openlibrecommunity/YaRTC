@@ -140,6 +140,73 @@ object AccountStore {
   }
  }
 
+ /**
+  * Fetches the display name, Plus status and avatar of the signed-in account
+  * and stores them. Asks the passport the way Yandex apps do (short_info with
+  * the x-token), then login.yandex.ru/info with each token, since the token
+  * of a station's OAuth client may lack the login:avatar scope.
+  * Returns whether the avatar is now on disk.
+  */
+ fun refreshProfile(c: Context): Boolean {
+  val account = Vault.load(c, "account")
+  val xtoken = account.optString("xtoken")
+  val token = account.optString("token")
+  var name = ""
+  var plus: Boolean? = null
+  var avatarUrl = ""
+  if (xtoken.isNotEmpty()) {
+   try {
+    val j = JSONObject(String(Http.request(
+     "https://mobileproxy.passport.yandex.net/1/bundle/account/short_info/?avatar_size=islands-200",
+     headers = mapOf("Authorization" to "OAuth $xtoken")
+    ), Charsets.UTF_8))
+    if (j.optString("status") == "ok") {
+     name = j.optString("display_name")
+     if (j.has("has_plus")) plus = j.optBoolean("has_plus")
+     if (!j.optBoolean("is_avatar_empty", false)) avatarUrl = j.optString("avatar_url")
+    }
+   } catch (_: Exception) {
+   }
+  }
+  if (avatarUrl.isEmpty()) {
+   for (t in listOf(token, xtoken).filter { it.isNotEmpty() }.distinct()) {
+    try {
+     val info = JSONObject(String(Http.request(
+      "https://login.yandex.ru/info?format=json",
+      headers = mapOf("Authorization" to "OAuth $t")
+     ), Charsets.UTF_8))
+     if (name.isEmpty()) name = info.optString("display_name").ifBlank { info.optString("real_name") }
+     if (plus == null && info.has("is_plus")) plus = info.optBoolean("is_plus")
+     val id = info.optString("default_avatar_id")
+     if (id.isNotEmpty() && !info.optBoolean("is_avatar_empty", false)) {
+      avatarUrl = "https://avatars.yandex.net/get-yapic/$id/islands-200"
+      break
+     }
+    } catch (_: Exception) {
+    }
+   }
+  }
+  var changed = false
+  if (name.isNotBlank() && name != account.optString("display_name")) { account.put("display_name", name); changed = true }
+  if (plus == true && !account.optBoolean("has_plus")) { account.put("has_plus", true); changed = true }
+  if (changed) Vault.save(c, account, "account")
+  if (avatarUrl.isEmpty()) return avatarFile(c).isFile
+  val url = when {
+   avatarUrl.startsWith("//") -> "https:$avatarUrl"
+   else -> avatarUrl
+  }.replace("{size}", "islands-200")
+  val host = try { URI(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+  require(url.startsWith("https://") && (host == "yandex.net" || host.endsWith(".yandex.net"))) { "Неожиданный адрес аватарки" }
+  val img = Http.request(url)
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  BitmapFactory.decodeByteArray(img, 0, img.size, bounds)
+  require(bounds.outWidth > 0 && img.size <= 1048576) { "Аватарка не распознана" }
+  val tmp = File(c.filesDir, "account-avatar.tmp")
+  tmp.writeBytes(img)
+  require(tmp.renameTo(avatarFile(c)))
+  return true
+ }
+
  fun clear(c: Context) {
   Vault.delete(c, "account")
   avatarFile(c).delete()
@@ -329,15 +396,6 @@ class YandexLogin(private val c: Context) {
     .ifBlank { info.optString("real_name") }
     .ifBlank { info.optString("login") }
     .ifBlank { login }
-   val avatarId = info.optString("default_avatar_id", "")
-   val emptyAvatar = info.optBoolean("is_avatar_empty", true)
-   if (avatarId.isNotEmpty() && !emptyAvatar) {
-    try {
-     val img = Http.request("https://avatars.yandex.net/get-yapic/$avatarId/islands-200")
-     if (img.isNotEmpty()) AccountStore.avatarFile(c).writeBytes(img)
-    } catch (_: Exception) {
-    }
-   }
    hasPlus = info.optBoolean("is_plus", false) || checkPlusStatus(token)
   } catch (_: Exception) {
   }
@@ -350,6 +408,7 @@ class YandexLogin(private val c: Context) {
    .put("display_name", displayName.ifBlank { "Аккаунт" })
    .put("has_plus", hasPlus)
   Vault.save(c, account, "account")
+  try { AccountStore.refreshProfile(c) } catch (_: Exception) {}
   SettingsStore.setOnboardingDone(c, true)
   SettingsStore.setCloudSent(c, false)
   // prepare cloud.json bundle for export/ADB

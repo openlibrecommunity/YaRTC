@@ -76,7 +76,13 @@ void fakeAndroid(WidgetTester tester, {bool stations = true}) {
   });
 }
 
-Future<void> shoot(WidgetTester tester, String name, {Brightness brightness = Brightness.dark, int tab = 0}) async {
+Future<void> shoot(
+  WidgetTester tester,
+  String name, {
+  Brightness brightness = Brightness.dark,
+  int tab = 0,
+  bool picker = false,
+}) async {
   tester.view.physicalSize = const Size(1080, 2340);
   tester.view.devicePixelRatio = 2.75;
   tester.platformDispatcher.platformBrightnessTestValue = brightness;
@@ -85,6 +91,12 @@ Future<void> shoot(WidgetTester tester, String name, {Brightness brightness = Br
   await tester.pump(const Duration(milliseconds: 500));
   if (tab > 0) {
     await tester.tap(find.byType(NavigationDestination).at(tab));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+  if (picker) {
+    await tester.tap(find.byIcon(Icons.unfold_more));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -127,12 +139,12 @@ void main() {
   testWidgets('stations', (tester) async {
     state = {'running': false, 'connected': false, 'status': 'Отключено'};
     fakeAndroid(tester);
-    await shoot(tester, 'stations_dark', tab: 1);
+    await shoot(tester, 'station_picker_dark', picker: true);
   });
 
   testWidgets('settings', (tester) async {
     state = {'running': false, 'connected': false, 'status': 'Отключено'};
     fakeAndroid(tester);
-    await shoot(tester, 'settings_light', brightness: Brightness.light, tab: 2);
+    await shoot(tester, 'settings_light', brightness: Brightness.light, tab: 1);
   });
 }
