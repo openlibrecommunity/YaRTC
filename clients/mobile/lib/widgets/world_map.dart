@@ -22,7 +22,7 @@ class MapPoint {
 /// A place a tap on the map can pick: an oblast, a state or a province of a
 /// big country, or a whole smaller country.
 class MapRegion {
-  MapRegion._(this.name, this.countryCode, this.isCountry, this._rings, this.bounds, this.path);
+  MapRegion._(this.name, this.countryCode, this.isCountry, this._rings, this.bounds);
 
   /// In Russian where Natural Earth has it.
   final String name;
@@ -32,20 +32,19 @@ class MapRegion {
   /// are split into theirs.
   final bool isCountry;
 
-  /// Projected rings, x and y interleaved.
+  /// Longitude and latitude in degrees, interleaved.
   final List<Float32List> _rings;
 
-  /// In projected [0, 1] coordinates.
+  /// Longitude across, latitude down, in degrees.
   final Rect bounds;
-  final ui.Path path;
 
-  bool _contains(Offset p) {
-    if (!bounds.contains(p)) return false;
+  bool _contains(double lon, double lat) {
+    if (!bounds.contains(Offset(lon, lat))) return false;
     var inside = false;
     for (final r in _rings) {
       for (var i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
         final yi = r[i + 1], yj = r[j + 1];
-        if ((yi > p.dy) != (yj > p.dy) && p.dx < (r[j] - r[i]) * (p.dy - yi) / (yj - yi) + r[i]) inside = !inside;
+        if ((yi > lat) != (yj > lat) && lon < (r[j] - r[i]) * (lat - yi) / (yj - yi) + r[i]) inside = !inside;
       }
     }
     return inside;
@@ -56,11 +55,12 @@ class MapRegion {
 /// - world.bin: Natural Earth 1:50m countries (tools/pack-world.js);
 /// - regions.bin: Natural Earth 1:10m admin-1 regions of big countries and
 ///   the other countries whole (tools/pack-regions.js).
-/// Both public domain, projected here to Web Mercator in [0, 1].
+/// Both public domain.
 class MapData {
   MapData._(this.world, this.regions);
 
-  final ui.Path world;
+  /// Land: longitude and latitude in degrees, interleaved.
+  final List<Float32List> world;
   final List<MapRegion> regions;
 
   static MapData? loaded;
@@ -69,13 +69,11 @@ class MapData {
   static Future<MapData> load() => _loading ??= _load().then((d) => loaded = d);
 
   /// The smallest region around [p]; Moscow rather than Moscow Oblast.
-  MapRegion? regionAt(MapPoint p) => regionAtProjected(project(p.lat, p.lon));
-
-  MapRegion? regionAtProjected(Offset p) {
-    final at = Offset(p.dx - p.dx.floorToDouble(), p.dy);
+  MapRegion? regionAt(MapPoint p) {
+    final lon = (p.lon + 180) % 360 - 180;
     MapRegion? best;
     for (final r in regions) {
-      if (!r._contains(at)) continue;
+      if (!r._contains(lon, p.lat)) continue;
       if (best == null || r.bounds.width * r.bounds.height < best.bounds.width * best.bounds.height) best = r;
     }
     return best;
@@ -87,22 +85,26 @@ class MapData {
     return MapData._(_readWorld(world), _readRegions(regions));
   }
 
-  static ui.Path _readWorld(ByteData data) {
-    final path = ui.Path();
+  static Float32List _ring(ByteData data, int o, int n) {
+    final ring = Float32List(n * 2);
+    for (var i = 0; i < n * 2; i++) {
+      ring[i] = data.getInt16(o + i * 2, Endian.little) / 100;
+    }
+    return ring;
+  }
+
+  static List<Float32List> _readWorld(ByteData data) {
+    final out = <Float32List>[];
     var o = 0;
     final rings = data.getUint32(o, Endian.little);
     o += 4;
     for (var r = 0; r < rings; r++) {
       final n = data.getUint16(o, Endian.little);
       o += 2;
-      for (var i = 0; i < n; i++) {
-        final p = project(data.getInt16(o + 2, Endian.little) / 100, data.getInt16(o, Endian.little) / 100);
-        o += 4;
-        i == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
-      }
-      path.close();
+      out.add(_ring(data, o, n));
+      o += n * 4;
     }
-    return path;
+    return out;
   }
 
   static List<MapRegion> _readRegions(ByteData data) {
@@ -123,37 +125,24 @@ class MapData {
       final ringCount = data.getUint16(o, Endian.little);
       o += 2;
       final rings = <Float32List>[];
-      final path = ui.Path();
       var left = double.infinity, top = double.infinity, right = -double.infinity, bottom = -double.infinity;
       for (var r = 0; r < ringCount; r++) {
         final n = data.getUint16(o, Endian.little);
         o += 2;
-        final ring = Float32List(n * 2);
-        for (var i = 0; i < n; i++) {
-          final p = project(data.getInt16(o + 2, Endian.little) / 100, data.getInt16(o, Endian.little) / 100);
-          o += 4;
-          ring[i * 2] = p.dx;
-          ring[i * 2 + 1] = p.dy;
-          left = math.min(left, p.dx);
-          right = math.max(right, p.dx);
-          top = math.min(top, p.dy);
-          bottom = math.max(bottom, p.dy);
-          i == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
+        final ring = _ring(data, o, n);
+        o += n * 4;
+        for (var i = 0; i < ring.length; i += 2) {
+          left = math.min(left, ring[i]);
+          right = math.max(right, ring[i]);
+          top = math.min(top, ring[i + 1]);
+          bottom = math.max(bottom, ring[i + 1]);
         }
-        path.close();
         rings.add(ring);
       }
-      out.add(MapRegion._(name, cc, isCountry, rings, Rect.fromLTRB(left, top, right, bottom), path));
+      out.add(MapRegion._(name, cc, isCountry, rings, Rect.fromLTRB(left, top, right, bottom)));
     }
     return out;
   }
-}
-
-/// Web Mercator in [0, 1].
-Offset project(double lat, double lon) {
-  final l = lat.clamp(-85.0, 85.0) * math.pi / 180;
-  final y = (1 - math.log(math.tan(math.pi / 4 + l / 2)) / math.pi) / 2;
-  return Offset((lon + 180) / 360, y);
 }
 
 /// A station on the map.
@@ -171,12 +160,12 @@ class MapMarker {
   int get hashCode => Object.hash(id, point, selected);
 }
 
-/// The world in the colours of the theme with a pulsing dot at [target], the
-/// way VPN apps show where the traffic comes out. The camera glides between
-/// targets; without one it shows the whole world.
+/// The Earth as a globe in the colours of the theme, as Mullvad draws it,
+/// with a pulsing dot at [target] where the traffic comes out and the
+/// stations as small dots. A finger turns the globe, a pinch zooms from the
+/// whole planet down to a region; the camera flies between targets.
 ///
-/// When [interactive], the map pans and zooms, the regions of the [markers]
-/// are tinted, and a tap reports the region under the finger.
+/// When [interactive], a tap reports the station or the region under it.
 class WorldMap extends StatefulWidget {
   const WorldMap({
     super.key,
@@ -207,42 +196,146 @@ class WorldMap extends StatefulWidget {
   State<WorldMap> createState() => _WorldMapState();
 }
 
+/// What the globe shows: its centre and its radius as a fraction of the width.
 class _Camera {
-  const _Camera(this.center, this.span);
+  const _Camera(this.lat, this.lon, this.zoom);
+  final double lat;
+  final double lon;
+  final double zoom;
 
-  /// Centre in projected [0, 1] coordinates.
-  final Offset center;
-
-  /// Projected width visible across the screen.
-  final double span;
+  static const min = 0.38, max = 14.0;
 
   static _Camera lerp(_Camera a, _Camera b, double t) {
-    // Zoom out and back in on long jumps, like a map app would.
-    final distance = (a.center - b.center).distance;
-    final hop = math.sin(t * math.pi) * distance * 1.2;
-    final span = ui.lerpDouble(a.span, b.span, t)! + hop;
-    return _Camera(Offset.lerp(a.center, b.center, t)!, span);
+    var dLon = (b.lon - a.lon) % 360;
+    if (dLon > 180) dLon -= 360;
+    if (dLon < -180) dLon += 360;
+    // Pull back and come in again on long jumps, like a map app would.
+    final rad = math.pi / 180;
+    final cosD =
+        math.sin(a.lat * rad) * math.sin(b.lat * rad) +
+        math.cos(a.lat * rad) * math.cos(b.lat * rad) * math.cos(dLon * rad);
+    final distance = math.acos(cosD.clamp(-1.0, 1.0));
+    final zoom = ui.lerpDouble(a.zoom, b.zoom, t)! / (1 + math.sin(t * math.pi) * distance * 2.5);
+    return _Camera(ui.lerpDouble(a.lat, b.lat, t)!, a.lon + dLon * t, zoom);
+  }
+
+  @override
+  bool operator ==(Object other) => other is _Camera && other.lat == lat && other.lon == lon && other.zoom == zoom;
+
+  @override
+  int get hashCode => Object.hash(lat, lon, zoom);
+}
+
+/// Orthographic projection of the globe onto the screen.
+class _Projection {
+  _Projection(_Camera c, Size size, double focusY)
+    : radius = c.zoom * size.width,
+      anchor = Offset(size.width / 2, size.height * focusY),
+      _lon0 = c.lon * math.pi / 180,
+      _sin0 = math.sin(c.lat * math.pi / 180),
+      _cos0 = math.cos(c.lat * math.pi / 180);
+
+  final double radius;
+  final Offset anchor;
+  final double _lon0, _sin0, _cos0;
+
+  static const _rad = math.pi / 180;
+
+  /// On screen, or null on the far side.
+  Offset? point(double lat, double lon) {
+    final phi = lat * _rad, dl = lon * _rad - _lon0;
+    final cp = math.cos(phi), sp = math.sin(phi), cdl = math.cos(dl);
+    if (_sin0 * sp + _cos0 * cp * cdl < 0) return null;
+    return Offset(anchor.dx + radius * cp * math.sin(dl), anchor.dy - radius * (_cos0 * sp - _sin0 * cp * cdl));
+  }
+
+  /// Adds a ring to [path]. Filled shapes have their far side pressed onto
+  /// the rim; outlines lift the pen there instead. Returns whether any of it
+  /// is on the near side.
+  bool ring(ui.Path path, Float32List r, {required bool fill, int stride = 1}) {
+    var any = false, down = false;
+    // The rim angle of the last point pressed onto the rim, if it was one:
+    // runs on the far side follow the rim as an arc, not as chords across.
+    double? rim;
+    final disc = Rect.fromCircle(center: anchor, radius: radius);
+    final n = r.length ~/ 2;
+    void visit(int k) {
+      final i = k * 2;
+      final phi = r[i + 1] * _rad, dl = r[i] * _rad - _lon0;
+      final cp = math.cos(phi), sp = math.sin(phi), cdl = math.cos(dl);
+      var x = cp * math.sin(dl), y = _cos0 * sp - _sin0 * cp * cdl;
+      if (_sin0 * sp + _cos0 * cp * cdl < 0) {
+        if (!fill) {
+          down = false;
+          return;
+        }
+        final angle = math.atan2(-y, x);
+        if (down && rim != null) {
+          var sweep = angle - rim!;
+          if (sweep > math.pi) sweep -= 2 * math.pi;
+          if (sweep < -math.pi) sweep += 2 * math.pi;
+          path.arcTo(disc, rim!, sweep, false);
+          rim = angle;
+          return;
+        }
+        rim = angle;
+        x = math.cos(angle);
+        y = -math.sin(angle);
+      } else {
+        any = true;
+        rim = null;
+      }
+      final sx = anchor.dx + radius * x, sy = anchor.dy - radius * y;
+      if (down) {
+        path.lineTo(sx, sy);
+      } else {
+        path.moveTo(sx, sy);
+        down = true;
+      }
+    }
+
+    for (var k = 0; k < n; k += stride) {
+      visit(k);
+    }
+    visit(0);
+    if (fill) path.close();
+    return any;
+  }
+
+  /// The point under a screen position, or null off the globe.
+  MapPoint? unproject(Offset at) {
+    final x = (at.dx - anchor.dx) / radius, y = (anchor.dy - at.dy) / radius;
+    final rho = math.sqrt(x * x + y * y);
+    if (rho > 1) return null;
+    if (rho == 0) return MapPoint(math.asin(_sin0) / _rad, _lon0 / _rad);
+    final c = math.asin(rho), sc = math.sin(c), cc = math.cos(c);
+    final lat = math.asin(cc * _sin0 + y * sc * _cos0 / rho);
+    final lon = _lon0 + math.atan2(x * sc, rho * _cos0 * cc - y * _sin0 * sc);
+    return MapPoint(lat / _rad, (lon / _rad + 540) % 360 - 180);
   }
 }
 
 class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
   late final AnimationController pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))
     ..repeat();
-  late final AnimationController move = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200));
+  late final AnimationController move = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
   late _Camera from = _cameraFor(widget.target);
   late _Camera to = from;
   MapData? data = MapData.loaded;
+  final cache = _GlobeCache();
 
-  /// Set while the user has moved the map away from the target.
+  /// Set while the user has moved the globe away from the target.
   bool moved = false;
   MapRegion? pressed;
+  double _startZoom = 1;
 
-  static const _wholeWorld = _Camera(Offset(0.5, 0.42), 1.0);
+  /// The whole planet, tilted towards the north where most people live.
+  static const _planet = _Camera(30, 30, 0.42);
 
-  /// The one zoom level for a place, as in Mullvad: the map moves, it doesn't zoom.
-  static const _span = 0.075;
+  /// How close a place is shown: a country and its neighbours.
+  static const _place = 1.6;
 
-  _Camera _cameraFor(MapPoint? p) => p == null ? _wholeWorld : _Camera(project(p.lat, p.lon), _span);
+  _Camera _cameraFor(MapPoint? p) => p == null ? _planet : _Camera(p.lat, p.lon, _place);
 
   _Camera get camera => _Camera.lerp(from, to, Curves.easeInOutCubic.transform(move.value));
 
@@ -259,7 +352,7 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(WorldMap old) {
     super.didUpdateWidget(old);
-    if (old.target != widget.target || (old.interactive && !widget.interactive && moved)) recenter();
+    if (old.target != widget.target) recenter();
   }
 
   void recenter() {
@@ -274,40 +367,41 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
   void dispose() {
     pulse.dispose();
     move.dispose();
+    cache.dispose();
     super.dispose();
   }
 
-  Offset _anchor(Size size) => Offset(size.width / 2, size.height * widget.focusY);
-
-  Offset _toWorld(Offset local, Size size, _Camera c) => c.center + (local - _anchor(size)) / (size.width / c.span);
-
-  void _onPanStart(DragStartDetails d) {
+  void _onScaleStart(ScaleStartDetails d) {
     final c = camera;
     move.stop();
     from = to = c;
+    _startZoom = c.zoom;
   }
 
-  void _onPanUpdate(DragUpdateDetails d, Size size) {
+  void _onScaleUpdate(ScaleUpdateDetails d, Size size) {
     final c = to;
-    var center = c.center - d.delta / (size.width / c.span);
-    center = Offset(center.dx - center.dx.floorToDouble(), center.dy.clamp(0.0, 1.0));
+    final zoom = (_startZoom * d.scale).clamp(_Camera.min, _Camera.max);
+    final radius = zoom * size.width;
+    // A drag turns the globe under the finger.
+    final lon = c.lon - d.focalPointDelta.dx / radius * 180 / math.pi / math.max(math.cos(c.lat * math.pi / 180), 0.2);
+    final lat = (c.lat + d.focalPointDelta.dy / radius * 180 / math.pi).clamp(-80.0, 80.0);
     setState(() {
-      from = to = _Camera(center, c.span);
+      from = to = _Camera(lat, (lon + 540) % 360 - 180, zoom);
       moved = true;
     });
   }
 
   void _onTap(TapUpDetails d, Size size) {
-    final c = camera;
-    final scale = size.width / c.span;
-    final origin = _anchor(size) - c.center * scale;
+    if (!widget.interactive) return;
+    final p = _Projection(camera, size, widget.focusY);
     String? hit;
     var best = 28.0;
     for (final m in widget.markers) {
-      final at = _MapPainter._wrap(origin + project(m.point.lat, m.point.lon) * scale, scale, size);
-      final d2 = (at - d.localPosition).distance;
-      if (d2 < best) {
-        best = d2;
+      final at = p.point(m.point.lat, m.point.lon);
+      if (at == null) continue;
+      final distance = (at - d.localPosition).distance;
+      if (distance < best) {
+        best = distance;
         hit = m.id;
       }
     }
@@ -317,8 +411,9 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
       return;
     }
     final map = data;
-    if (map == null) return;
-    final region = map.regionAtProjected(_toWorld(d.localPosition, size, camera));
+    final at = p.unproject(d.localPosition);
+    if (map == null || at == null) return;
+    final region = map.regionAt(at);
     setState(() => pressed = region);
     widget.onTapRegion?.call(region);
   }
@@ -329,7 +424,7 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
     final map = data;
     final tinted = <MapRegion>{};
     MapRegion? selected;
-    if (map != null && widget.interactive) {
+    if (map != null) {
       for (final m in widget.markers) {
         final r = map.regionAt(m.point);
         if (r == null) continue;
@@ -340,41 +435,41 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
-        final painted = RepaintBoundary(
-          child: AnimatedBuilder(
-            animation: Listenable.merge([pulse, move]),
-            builder: (context, _) => CustomPaint(
-              size: Size.infinite,
-              painter: _MapPainter(
-                data: map,
-                camera: camera,
-                target: widget.target,
-                markers: widget.interactive ? widget.markers : const [],
-                tinted: tinted,
-                selected: selected,
-                pressed: widget.interactive ? pressed : null,
-                pulse: pulse.value,
-                focusY: widget.focusY,
-                sea: scheme.surfaceContainerLowest,
-                land: scheme.surfaceContainerHighest,
-                border: scheme.outlineVariant,
-                accent: scheme.primary,
-                onAccent: scheme.onPrimary,
-                dot: widget.dotColor,
-              ),
-            ),
-          ),
-        );
-        if (!widget.interactive) return painted;
         return Stack(
           children: [
             Positioned.fill(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onPanStart: _onPanStart,
-                onPanUpdate: (d) => _onPanUpdate(d, size),
+                onScaleStart: _onScaleStart,
+                onScaleUpdate: (d) => _onScaleUpdate(d, size),
                 onTapUp: (d) => _onTap(d, size),
-                child: painted,
+                child: RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: Listenable.merge([pulse, move]),
+                    builder: (context, _) => CustomPaint(
+                      size: Size.infinite,
+                      painter: _GlobePainter(
+                        cache: cache,
+                        data: map,
+                        camera: camera,
+                        target: widget.target,
+                        markers: widget.markers,
+                        tinted: tinted,
+                        selected: selected,
+                        pressed: widget.interactive ? pressed : null,
+                        pulse: pulse.value,
+                        focusY: widget.focusY,
+                        space: scheme.surface,
+                        sea: scheme.surfaceContainerLow,
+                        land: scheme.surfaceContainerHighest,
+                        border: scheme.outlineVariant,
+                        accent: scheme.primary,
+                        onAccent: scheme.onPrimary,
+                        dot: widget.dotColor,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
             if (moved)
@@ -394,8 +489,27 @@ class _WorldMapState extends State<WorldMap> with TickerProviderStateMixin {
   }
 }
 
-class _MapPainter extends CustomPainter {
-  _MapPainter({
+/// The globe without the dots, kept while only the dots move: projecting the
+/// whole world again for every frame of the pulse would be wasted work.
+class _GlobeCache {
+  Object? key;
+  ui.Picture? picture;
+
+  ui.Picture get(Object key, ui.Picture Function() draw) {
+    if (key != this.key || picture == null) {
+      picture?.dispose();
+      picture = draw();
+      this.key = key;
+    }
+    return picture!;
+  }
+
+  void dispose() => picture?.dispose();
+}
+
+class _GlobePainter extends CustomPainter {
+  _GlobePainter({
+    required this.cache,
     required this.data,
     required this.camera,
     required this.target,
@@ -405,6 +519,7 @@ class _MapPainter extends CustomPainter {
     required this.pressed,
     required this.pulse,
     required this.focusY,
+    required this.space,
     required this.sea,
     required this.land,
     required this.border,
@@ -413,6 +528,7 @@ class _MapPainter extends CustomPainter {
     required this.dot,
   });
 
+  final _GlobeCache cache;
   final MapData? data;
   final _Camera camera;
   final MapPoint? target;
@@ -422,6 +538,7 @@ class _MapPainter extends CustomPainter {
   final MapRegion? pressed;
   final double pulse;
   final double focusY;
+  final Color space;
   final Color sea;
   final Color land;
   final Color border;
@@ -429,85 +546,148 @@ class _MapPainter extends CustomPainter {
   final Color onAccent;
   final Color dot;
 
-  /// Region borders fade in between these spans.
-  static const _bordersFrom = 0.16, _bordersFull = 0.09;
+  /// Region borders fade in between these zooms.
+  static const _bordersFrom = 0.8, _bordersFull = 1.4;
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = sea);
-    final scale = size.width / camera.span;
-    final origin = Offset(size.width / 2 - camera.center.dx * scale, size.height * focusY - camera.center.dy * scale);
+    final p = _Projection(camera, size, focusY);
+    final key = Object.hash(
+      camera,
+      size,
+      focusY,
+      data,
+      Object.hashAll(tinted),
+      selected,
+      pressed,
+      space,
+      sea,
+      land,
+      border,
+      accent,
+    );
+    canvas.drawPicture(
+      cache.get(key, () {
+        final recorder = ui.PictureRecorder();
+        _drawGlobe(Canvas(recorder), size, p);
+        return recorder.endRecording();
+      }),
+    );
+    _drawDots(canvas, p);
+  }
+
+  void _drawGlobe(Canvas canvas, Size size, _Projection p) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = space);
+    final disc = Rect.fromCircle(center: p.anchor, radius: p.radius);
+    // A soft glow around the planet.
+    canvas.drawCircle(
+      p.anchor,
+      p.radius + 18,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          p.anchor,
+          p.radius + 18,
+          [sea.withValues(alpha: 0.6), sea.withValues(alpha: 0)],
+          [p.radius / (p.radius + 18), 1],
+        ),
+    );
+    canvas.drawCircle(p.anchor, p.radius, Paint()..color = sea);
     final map = data;
-    if (map != null) {
-      final view = Rect.fromLTWH(-origin.dx / scale, -origin.dy / scale, size.width / scale, size.height / scale);
-      final borderAlpha = ((_bordersFrom - camera.span) / (_bordersFrom - _bordersFull)).clamp(0.0, 1.0);
-      final fill = Paint()..color = land;
-      final stroke = Paint()
+    if (map == null) return;
+    canvas.save();
+    canvas.clipPath(ui.Path()..addOval(disc));
+    // Fewer points when the planet is small: they'd fall on the same pixel.
+    final stride = camera.zoom < 0.6 ? 4 : (camera.zoom < 1.2 ? 2 : 1);
+    final landPath = ui.Path()..fillType = PathFillType.nonZero;
+    final coast = ui.Path();
+    for (final r in map.world) {
+      final part = ui.Path();
+      if (p.ring(part, r, fill: true, stride: stride)) landPath.addPath(part, Offset.zero);
+      p.ring(coast, r, fill: false, stride: stride);
+    }
+    canvas.drawPath(landPath, Paint()..color = land);
+    void fillRegion(MapRegion r, Paint paint) {
+      final path = ui.Path();
+      var any = false;
+      for (final ring in r._rings) {
+        any = p.ring(path, ring, fill: true) || any;
+      }
+      if (any) canvas.drawPath(path, paint);
+    }
+
+    void outlineRegion(MapRegion r, Paint paint) {
+      final path = ui.Path();
+      for (final ring in r._rings) {
+        p.ring(path, ring, fill: false);
+      }
+      canvas.drawPath(path, paint);
+    }
+
+    if (pressed != null) fillRegion(pressed!, Paint()..color = border.withValues(alpha: 0.35));
+    for (final r in tinted) {
+      fillRegion(r, Paint()..color = accent.withValues(alpha: r == selected ? 0.38 : 0.18));
+    }
+    final borderAlpha = ((camera.zoom - _bordersFrom) / (_bordersFull - _bordersFrom)).clamp(0.0, 1.0);
+    if (borderAlpha > 0) {
+      final regions = ui.Path();
+      for (final r in map.regions) {
+        if (r.isCountry) continue;
+        for (final ring in r._rings) {
+          p.ring(regions, ring, fill: false, stride: stride);
+        }
+      }
+      canvas.drawPath(
+        regions,
+        Paint()
+          ..color = border.withValues(alpha: border.a * 0.55 * borderAlpha)
+          ..style = PaintingStyle.stroke
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = 0.7,
+      );
+    }
+    canvas.drawPath(
+      coast,
+      Paint()
         ..color = border
         ..style = PaintingStyle.stroke
         ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 1 / scale;
-      final regionStroke = Paint()
-        ..color = border.withValues(alpha: border.a * 0.6 * borderAlpha)
-        ..style = PaintingStyle.stroke
-        ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 0.7 / scale;
-      final tint = Paint()..color = accent.withValues(alpha: 0.18);
-      final strong = Paint()..color = accent.withValues(alpha: 0.38);
-      final outline = Paint()
-        ..color = accent
-        ..style = PaintingStyle.stroke
-        ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 1.5 / scale;
-      final press = Paint()..color = border.withValues(alpha: 0.35);
-      // The world repeats sideways when zoomed out or near the date line.
-      for (final dx in const [-1.0, 0.0, 1.0]) {
-        final left = origin.dx + dx * scale;
-        if (left > size.width || left + scale < 0) continue;
-        canvas.save();
-        canvas.translate(left, origin.dy);
-        canvas.scale(scale);
-        canvas.drawPath(map.world, fill);
-        final shifted = view.shift(Offset(-dx, 0));
-        if (pressed != null && pressed!.bounds.overlaps(shifted)) canvas.drawPath(pressed!.path, press);
-        for (final r in tinted) {
-          if (r.bounds.overlaps(shifted)) canvas.drawPath(r.path, r == selected ? strong : tint);
-        }
-        if (borderAlpha > 0) {
-          for (final r in map.regions) {
-            if (!r.isCountry && r.bounds.overlaps(shifted)) canvas.drawPath(r.path, regionStroke);
-          }
-        }
-        canvas.drawPath(map.world, stroke);
-        if (selected != null && selected!.bounds.overlaps(shifted)) canvas.drawPath(selected!.path, outline);
-        canvas.restore();
-      }
+        ..strokeWidth = 1,
+    );
+    if (selected != null) {
+      outlineRegion(
+        selected!,
+        Paint()
+          ..color = accent
+          ..style = PaintingStyle.stroke
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = 1.5,
+      );
     }
-    for (final m in markers) {
-      final at = _wrap(origin + project(m.point.lat, m.point.lon) * scale, scale, size);
-      final r = m.selected ? 9.0 : 6.0;
-      canvas.drawCircle(at, r + 2.5, Paint()..color = onAccent);
-      canvas.drawCircle(at, r, Paint()..color = accent);
-    }
-    final p = target;
-    if (p == null) return;
-    final at = _wrap(origin + project(p.lat, p.lon) * scale, scale, size);
-    final ring = Paint()..color = dot.withValues(alpha: 0.35 * (1 - pulse));
-    canvas.drawCircle(at, 14 + 30 * pulse, ring);
-    canvas.drawCircle(at, 22, Paint()..color = dot.withValues(alpha: 0.22));
-    canvas.drawCircle(at, 9, Paint()..color = Colors.white);
-    canvas.drawCircle(at, 7, Paint()..color = dot);
+    canvas.restore();
   }
 
-  /// The copy of a point that lands on screen, when the world repeats.
-  static Offset _wrap(Offset at, double scale, Size size) {
-    for (final dx in const [0.0, -1.0, 1.0]) {
-      final x = at.dx + dx * scale;
-      if (x >= -40 && x <= size.width + 40) return Offset(x, at.dy);
+  void _drawDots(Canvas canvas, _Projection p) {
+    // Dots shrink with the planet, as in Mullvad.
+    final small = camera.zoom < 1.0;
+    for (final m in markers) {
+      final at = p.point(m.point.lat, m.point.lon);
+      if (at == null) continue;
+      final r = (m.selected ? 8.0 : 5.0) * (small ? 0.7 : 1);
+      canvas.drawCircle(at, r + 2, Paint()..color = onAccent);
+      canvas.drawCircle(at, r, Paint()..color = accent);
     }
-    return at;
+    final t = target;
+    if (t == null) return;
+    final at = p.point(t.lat, t.lon);
+    if (at == null) return;
+    final s = small ? 0.7 : 1.0;
+    final ring = Paint()..color = dot.withValues(alpha: 0.35 * (1 - pulse));
+    canvas.drawCircle(at, (14 + 30 * pulse) * s, ring);
+    canvas.drawCircle(at, 22 * s, Paint()..color = dot.withValues(alpha: 0.22));
+    canvas.drawCircle(at, 9 * s, Paint()..color = Colors.white);
+    canvas.drawCircle(at, 7 * s, Paint()..color = dot);
   }
 
   @override
-  bool shouldRepaint(_MapPainter old) => true;
+  bool shouldRepaint(_GlobePainter old) => true;
 }

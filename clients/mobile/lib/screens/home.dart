@@ -100,7 +100,8 @@ class HomePage extends StatelessWidget {
         if ((s.geo?.located ?? false) && map.regionAt(MapPoint(s.geo!.lat, s.geo!.lon)) == region) s,
     ];
     if (here.isEmpty) {
-      showMessage(context, '${region.name}: здесь нет колонок');
+      // Nothing to pick there; the tap only shades the region.
+      return;
     } else if (here.length == 1) {
       _pick(context, core, here.single);
     } else {
