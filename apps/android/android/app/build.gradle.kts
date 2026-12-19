@@ -28,7 +28,8 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        ndk { abiFilters += listOf("arm64-v8a") }
+        // mage sets YARTC_ANDROID_ABI to x86_64 for emulator builds.
+        ndk { abiFilters += listOf(System.getenv("YARTC_ANDROID_ABI") ?: "arm64-v8a") }
     }
 
     signingConfigs {
