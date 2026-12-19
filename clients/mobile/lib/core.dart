@@ -35,6 +35,15 @@ class GeoInfo {
   }
 }
 
+/// A pairing link checked by the app: station address, fingerprint, and
+/// whether the address is on the local network.
+class PairLinkInfo {
+  const PairLinkInfo(this.url, this.pin, this.local);
+  final String url;
+  final String pin;
+  final bool local;
+}
+
 /// State of the tunnel as the Android service reports it.
 class ConnState {
   const ConnState({
@@ -282,8 +291,16 @@ class Core extends ChangeNotifier {
 
   /// Checks a pairing link with the station; returns whether the account is
   /// already signed in, so that [pairFinish] can run right away.
-  Future<bool> pairPrepare(String link) async {
-    final m = await _call<Map<Object?, Object?>>('pairPrepare', {'link': link}) ?? const {};
+  /// Checks a pairing link without contacting the station.
+  Future<PairLinkInfo> pairInspect(String link) async {
+    final m = await _call<Map<Object?, Object?>>('pairInspect', {'link': link}) ?? const {};
+    return PairLinkInfo(m['url'] as String? ?? '', m['pin'] as String? ?? '', m['local'] as bool? ?? false);
+  }
+
+  /// [external]: the link came from another app; it may then only point at
+  /// the local network.
+  Future<bool> pairPrepare(String link, {bool external = false}) async {
+    final m = await _call<Map<Object?, Object?>>('pairPrepare', {'link': link, 'external': external}) ?? const {};
     return m['loggedIn'] as bool? ?? false;
   }
 

@@ -23,6 +23,8 @@ type config struct {
 	PairingKey string              `json:"pairing_key"`
 	CAFile     string              `json:"ca_file,omitempty"`
 	Listen     string              `json:"listen,omitempty"`
+	SOCKSUser  string              `json:"socks_user,omitempty"`
+	SOCKSPass  string              `json:"socks_pass,omitempty"`
 	ReplayFile string              `json:"replay_file,omitempty"`
 	Outbound   proxy.ExitConfig    `json:"outbound,omitempty"`
 	Cloud      json.RawMessage     `json:"cloud,omitempty"`
@@ -63,6 +65,13 @@ func Run(parent context.Context, args []string) error {
 	}
 	if cfg.Listen == "" {
 		cfg.Listen = "127.0.0.1:1088"
+	}
+	var socksAuth *proxy.Credentials
+	if cfg.SOCKSUser != "" || cfg.SOCKSPass != "" {
+		socksAuth = &proxy.Credentials{User: cfg.SOCKSUser, Pass: cfg.SOCKSPass}
+		if !socksAuth.Valid() {
+			return errors.New("invalid SOCKS credentials")
+		}
 	}
 	if cfg.ReplayFile == "" {
 		cfg.ReplayFile = filepath.Join(filepath.Dir(*file), "accepted-calls.private.json")
@@ -123,7 +132,7 @@ func Run(parent context.Context, args []string) error {
 			return err
 		}
 		emit(parent, "OWN_CALL_ESTABLISHED")
-		return serveMedia(ctx, client, dialog, ep, remote, key, route.CallID, true, cfg.Listen, *readyFile, cfg.Outbound)
+		return serveMedia(ctx, client, dialog, ep, remote, key, route.CallID, true, cfg.Listen, socksAuth, *readyFile, cfg.Outbound)
 	}
 	if *readyFile != "" {
 		if err = os.WriteFile(*readyFile, []byte("registered"), 0600); err != nil {
@@ -181,7 +190,7 @@ func Run(parent context.Context, args []string) error {
 				return e
 			}
 			emit(ctx, "OWN_PROXY_CALL_ACCEPTED")
-			e = serveMedia(ctx, client, dialog, ep, remote, key, id, false, cfg.Listen, "", cfg.Outbound)
+			e = serveMedia(ctx, client, dialog, ep, remote, key, id, false, cfg.Listen, nil, "", cfg.Outbound)
 			ep.Close()
 			if e != nil && ctx.Err() == nil {
 				emit(ctx, "CALL_SESSION_ENDED")
@@ -201,7 +210,7 @@ func newEndpoint() (*callmedia.Endpoint, error) {
 	route.Close()
 	return callmedia.New(ip)
 }
-func serveMedia(parent context.Context, client *callsip.Client, dialog *callsip.Dialog, ep *callmedia.Endpoint, remote callmedia.Remote, key []byte, id string, caller bool, listen, ready string, outbound proxy.ExitConfig) error {
+func serveMedia(parent context.Context, client *callsip.Client, dialog *callsip.Dialog, ep *callmedia.Endpoint, remote callmedia.Remote, key []byte, id string, caller bool, listen string, socksAuth *proxy.Credentials, ready string, outbound proxy.ExitConfig) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer func() {
@@ -243,5 +252,5 @@ func serveMedia(parent context.Context, client *callsip.Client, dialog *callsip.
 		defer os.Remove(ready)
 	}
 	emit(ctx, "SOCKS_PROXY_READY", listener.Addr().String())
-	return proxy.ServeSOCKS(ctx, listener, session)
+	return proxy.ServeSOCKSAuth(ctx, listener, session, socksAuth)
 }

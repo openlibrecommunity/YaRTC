@@ -11,6 +11,15 @@ data class ReleaseInfo(
 
 object UpdateChecker {
  private const val LATEST_URL = "https://api.github.com/repos/openlibrecommunity/YaRTC/releases/latest"
+ private const val RELEASES = "https://github.com/openlibrecommunity/YaRTC/releases"
+ private const val TRUSTED_PREFIX = "https://github.com/openlibrecommunity/YaRTC/"
+
+ /** The release page only if it is in this repository; otherwise the releases list. */
+ fun trustedUrl(url: String): String {
+  val u = url.trim()
+  if (!u.startsWith(TRUSTED_PREFIX) || u.any { it.isWhitespace() || it == '\\' } || u.contains("/../") || u.contains("@")) return RELEASES
+  return u
+ }
 
  fun currentVersion(c: Context): String {
   return try {
@@ -30,7 +39,7 @@ object UpdateChecker {
   if (tag.isEmpty()) return null
   val current = currentVersion(c).trim().removePrefix("v")
   if (!isNewer(tag, current)) return null
-  val url = j.optString("html_url", "https://github.com/openlibrecommunity/YaRTC/releases")
+  val url = trustedUrl(j.optString("html_url", RELEASES))
   val notes = j.optString("body", "").trim().take(500)
   return ReleaseInfo(tag, url, notes)
  }

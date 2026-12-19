@@ -58,6 +58,8 @@ Keep the keystore in `YARTC_SIGNING_DIR`: installed apps only update in place fr
 
 While connected, the notification shows the state, the exit country and city with its flag, the exit IP and its network, and a Disconnect button. The location is looked up through the tunnel itself, from ipinfo.io or, if that fails, ipwho.is; both are open APIs with no key. The **YaRTC** Quick Settings tile shows the same state and location and toggles the connection; add it from the shade's edit menu.
 
+In VPN mode the local SOCKS5 port asks for a username and password that the core generates for each session and keeps in memory, so apps left outside the VPN cannot use the tunnel through 127.0.0.1. In PROXY mode the port is open to every app on the phone, by design. The ADB bridge for `yartc-cloud` only answers `adb shell`, which holds `android.permission.DUMP`. The copy of `cloud.json` on external storage is written only when you pull, and deleted right after.
+
 Pull or push `cloud.json` over ADB through the Android app:
 
 ```sh

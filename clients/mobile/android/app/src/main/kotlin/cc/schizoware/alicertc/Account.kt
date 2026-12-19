@@ -60,10 +60,13 @@ object Http {
    }
    cookies?.put(uri, c.headerFields.filterKeys { it != null })
    val redirect = c.getHeaderField("Location")
-   if (c.responseCode in listOf(301, 302, 303, 307, 308) && redirect != null && pin == null && isYandexHost(uri.host)) {
-    require(redirects < 4)
+   // Redirects stay on the same Yandex host, and never carry credentials:
+   // a request with Authorization or a session cookie is not redirected at all.
+   val credentials = headers.keys.any { it.equals("Authorization", true) || it.equals("Ya-Client-Cookie", true) }
+   if (c.responseCode in listOf(301, 302, 303, 307, 308) && redirect != null && pin == null && !credentials && isYandexHost(uri.host)) {
+    require(redirects < 4) { "Слишком много перенаправлений" }
     val next = uri.resolve(redirect)
-    require(next.scheme == "https" && isYandexHost(next.host))
+    require(next.scheme == "https" && next.host.equals(uri.host, true) && next.port == uri.port) { "Перенаправление на другой адрес" }
     return request(next.toString(), if (c.responseCode in listOf(307, 308)) body else null, type, headers, cookies, null, redirects + 1, proxy)
    }
    val ok = c.responseCode in 200..299
@@ -371,18 +374,53 @@ class YandexLogin(private val c: Context) {
  private fun atsLogin(data: ByteArray): String = parseAtsLogin(data)
 }
 
+/** A checked yartc://pair link: station address, certificate fingerprint, one-time code. */
+data class PairLink(val url: String, val pin: String, val code: String, val local: Boolean)
+
 object Pairing {
- fun prepare(c: Context, link: String): JSONObject {
+ private val PIN = Regex("[a-fA-F0-9]{64}")
+ private val CODE = Regex("[a-fA-F0-9]{8,64}")
+
+ /** Validates a pairing link without touching the network. */
+ fun parseLink(link: String): PairLink {
   val u = Uri.parse(link.trim())
   require((u.scheme == "yartc" || u.scheme == "alicecall") && u.host == "pair") { "Нужна ссылка подключения колонки" }
   val target = u.getQueryParameter("url") ?: error("Нет адреса колонки")
   val pin = u.getQueryParameter("pin") ?: error("Нет отпечатка")
   val code = u.getQueryParameter("code") ?: error("Нет кода")
-  val uri = URI(target)
-  require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null && (uri.path == null || uri.path == "" || uri.path == "/") && uri.query == null && uri.fragment == null)
-  val base = target.trimEnd('/')
-  val response = Http.json("$base/api/claim", JSONObject().put("code", code).put("prepare", true), pin = pin)
-  return response.put("url", base).put("pin", pin).put("code", code)
+  require(PIN.matches(pin)) { "Некорректный отпечаток" }
+  require(CODE.matches(code)) { "Некорректный код" }
+  val uri = try { URI(target) } catch (_: Exception) { error("Некорректный адрес колонки") }
+  require(
+   uri.scheme == "https" && !uri.host.isNullOrEmpty() && uri.rawUserInfo == null &&
+    (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") && uri.rawQuery == null && uri.rawFragment == null
+  ) { "Адрес колонки должен быть вида https://host:port" }
+  return PairLink(target.trimEnd('/'), pin.lowercase(), code, isLocalHost(uri.host))
+ }
+
+ /**
+  * True for loopback, private, link-local and unique-local IP literals.
+  * Host names are never resolved here: a name is treated as external.
+  */
+ fun isLocalHost(host: String): Boolean {
+  val h = host.removePrefix("[").removeSuffix("]")
+  if (h.equals("localhost", true)) return true
+  if (!android.net.InetAddresses.isNumericAddress(h)) return false
+  val a = android.net.InetAddresses.parseNumericAddress(h)
+  if (a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress) return true
+  val b = a.address
+  return b.size == 16 && (b[0].toInt() and 0xFE) == 0xFC // fc00::/7
+ }
+
+ /**
+  * Starts pairing: asks the station for its claim draft. Links that came from
+  * another app ([external]) may only point at the local network.
+  */
+ fun prepare(c: Context, link: String, external: Boolean = false): JSONObject {
+  val p = parseLink(link)
+  require(!external || p.local) { "Ссылка из другого приложения ведёт на внешний адрес. Добавьте колонку вручную, если доверяете ей." }
+  val response = Http.json("${p.url}/api/claim", JSONObject().put("code", p.code).put("prepare", true), pin = p.pin)
+  return response.put("url", p.url).put("pin", p.pin).put("code", p.code)
  }
 
  fun finish(c: Context): String {
@@ -394,6 +432,10 @@ object Pairing {
   val oauthClient = draft.optJSONObject("oauth_client")
   val clientId = oauthClient?.optString("client_id").orEmpty()
   val clientSecret = oauthClient?.optString("client_secret").orEmpty()
+  // The account in the vault changes only once the station accepted the
+  // claim and the profile is stored: a failed pairing leaves it as it was.
+  var accountChanged = false
+  var tokenExchanged = false
   // re-exchange saved x-token with station's oauth_client so ATS/SIP get the right app scopes
   if (clientId.isNotEmpty() && clientSecret.isNotEmpty() && xtoken.isNotEmpty() &&
    (account.optString("oauth_client_id") != clientId || token.isEmpty())
@@ -401,15 +443,15 @@ object Pairing {
    token = YandexLogin.exchangeAppToken(xtoken, clientId, clientSecret)
    login = YandexLogin.registerAts(token)
    account.put("token", token).put("login", login).put("oauth_client_id", clientId)
-   Vault.save(c, account, "account")
-   CloudSdk.prepareOnLogin(c, token, login)
+   accountChanged = true
+   tokenExchanged = true
   } else if (token.isNotEmpty()) {
    try {
     val ats = YandexLogin.registerAts(token)
     if (ats.isNotEmpty() && ats != login) {
      login = ats
      account.put("login", login)
-     Vault.save(c, account, "account")
+     accountChanged = true
     }
    } catch (_: Exception) {
    }
@@ -428,6 +470,10 @@ object Pairing {
   )
   profile.put("station_url", draft.getString("url"))
   ProfileStore.addOrUpdate(c, profile)
+  if (accountChanged) {
+   Vault.save(c, account, "account")
+   if (tokenExchanged) CloudSdk.prepareOnLogin(c, token, login)
+  }
   Vault.delete(c, "pair_draft")
   return profile.optString("station_label", "Колонка")
  }

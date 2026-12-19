@@ -11,13 +11,14 @@ import (
 )
 
 const (
-	AppPackage      = "cc.schizoware.alicertc"
-	BridgeReceiver  = AppPackage + "/.CloudBridgeReceiver"
-	ActionExport    = AppPackage + ".EXPORT_CLOUD"
-	ActionImport    = AppPackage + ".IMPORT_CLOUD"
-	RemoteExport    = "files/cloud.json"
-	RemoteIncoming  = "files/incoming.cloud.json"
-	ExternalCloud   = "/sdcard/Android/data/" + AppPackage + "/files/cloud.json"
+	AppPackage       = "cc.schizoware.alicertc"
+	BridgeReceiver   = AppPackage + "/.CloudBridgeReceiver"
+	ActionExport     = AppPackage + ".EXPORT_CLOUD"
+	ActionImport     = AppPackage + ".IMPORT_CLOUD"
+	RemoteExport     = "files/cloud.json"
+	RemoteIncoming   = "files/incoming.cloud.json"
+	ExternalCloud    = "/sdcard/Android/data/" + AppPackage + "/files/cloud.json"
+	ExternalIncoming = "/sdcard/Android/data/" + AppPackage + "/files/incoming.cloud.json"
 )
 
 // Runner executes an adb command and returns stdout.
@@ -63,8 +64,11 @@ func (c *ADBClient) run(ctx context.Context, stdin []byte, args ...string) ([]by
 // PullCloud triggers the YARTC Android app to extract/stage cloud.json and pulls it over ADB.
 // Falls back to common sdcard locations and rooted Yandex app directories.
 func (c *ADBClient) PullCloud(ctx context.Context) (CloudConfig, string, error) {
-	// Ask the Android app to refresh files/cloud.json from its vault or device sources.
+	// Ask the Android app to refresh files/cloud.json from its vault or device
+	// sources. Only this request also copies it to external storage; the copy
+	// holds the account's tokens, so it is removed once read.
 	_, _ = c.run(ctx, nil, "shell", "am", "broadcast", "-a", ActionExport, "-n", BridgeReceiver)
+	defer func() { _, _ = c.run(context.Background(), nil, "shell", "rm", "-f", ExternalCloud) }()
 
 	sources := []struct {
 		name string
@@ -115,8 +119,12 @@ func (c *ADBClient) PushCloud(ctx context.Context, cfg CloudConfig) error {
 	if err != nil {
 		return err
 	}
+	// run-as works only on debuggable builds; release builds take the file
+	// from external storage, which the app reads only on this IMPORT request.
 	if _, err := c.run(ctx, data, "shell", "run-as", AppPackage, "sh", "-c", "cat > "+RemoteIncoming); err != nil {
-		return err
+		if _, err = c.run(ctx, data, "shell", "sh", "-c", "cat > "+ExternalIncoming); err != nil {
+			return err
+		}
 	}
 	_, err = c.run(ctx, nil, "shell", "am", "broadcast", "-a", ActionImport, "-n", BridgeReceiver)
 	return err

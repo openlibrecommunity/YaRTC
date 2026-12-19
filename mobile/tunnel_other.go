@@ -2,6 +2,12 @@
 
 package mobile
 
-import "errors"
+import (
+	"errors"
 
-func startTunnel(int, string) (func(), error) { return nil, errors.New("VPN requires Android") }
+	"yartc/internal/proxy"
+)
+
+func startTunnel(int, string, *proxy.Credentials) (func(), error) {
+	return nil, errors.New("VPN requires Android")
+}

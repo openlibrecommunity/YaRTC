@@ -65,7 +65,7 @@ class _ShellState extends State<Shell> {
     subscriptions
       ..add(
         core.pairLinks.listen((link) {
-          if (mounted) pairStation(context, link);
+          if (mounted) pairStation(context, link, external: true);
         }),
       )
       ..add(
@@ -145,28 +145,52 @@ Future<void> runWithMessage(BuildContext context, Future<String?> Function() act
 }
 
 /// Confirms the station's fingerprint, claims it, and signs in first when needed.
-Future<void> pairStation(BuildContext context, String link) async {
+/// Pairs a station from a yartc://pair link. [external] links came from
+/// another app (a QR scanner, a browser) and may only point at the local
+/// network; a link typed or pasted in the app may point anywhere, after a
+/// warning that shows the full address.
+Future<void> pairStation(BuildContext context, String link, {bool external = false}) async {
   final core = CoreScope.read(context);
   if (core.state.running) {
     showMessage(context, 'Сначала отключите соединение');
     return;
   }
-  final uri = Uri.tryParse(link.trim());
-  final pin = uri?.queryParameters['pin'];
-  if (uri == null || (uri.scheme != 'yartc' && uri.scheme != 'alicecall') || uri.host != 'pair' || pin == null) {
-    showMessage(context, 'Некорректная ссылка');
+  final PairLinkInfo info;
+  try {
+    info = await core.pairInspect(link.trim());
+  } catch (e) {
+    if (context.mounted) showMessage(context, errorText(e));
     return;
   }
+  if (!context.mounted) return;
+  if (external && !info.local) {
+    showMessage(
+      context,
+      'Ссылка из другого приложения ведёт на внешний адрес. Добавьте колонку вручную, если доверяете ей.',
+    );
+    return;
+  }
+  final pin = info.pin;
   final groups = [for (var i = 0; i < pin.length; i += 8) pin.substring(i, (i + 8).clamp(0, pin.length))];
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      icon: const Icon(Icons.link),
+      icon: Icon(info.local ? Icons.link : Icons.warning_amber),
       title: const Text('Привязать колонку?'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          SelectableText(info.url, style: Theme.of(context).textTheme.titleSmall),
+          if (!info.local) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Это адрес не из локальной сети. Привязывайте, только если это ваша станция: '
+              'ей уйдёт токен аккаунта Яндекса.',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: 12),
           const Text('Сверьте отпечаток с тем, что показывает панель станции:'),
           const SizedBox(height: 12),
           SelectableText(groups.join(' '), style: const TextStyle(fontFamily: 'monospace', height: 1.5)),
@@ -180,7 +204,7 @@ Future<void> pairStation(BuildContext context, String link) async {
   );
   if (ok != true || !context.mounted) return;
   try {
-    final loggedIn = await core.pairPrepare(link);
+    final loggedIn = await core.pairPrepare(link.trim(), external: external);
     if (!context.mounted) return;
     if (!loggedIn) {
       showMessage(context, 'Войдите в аккаунт Яндекса, чтобы завершить привязку');

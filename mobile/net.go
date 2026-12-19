@@ -36,7 +36,11 @@ func ExitIP(socksPort int) (string, error) {
 func getVia(socksPort int, url string) ([]byte, error) {
 	transport := &http.Transport{TLSHandshakeTimeout: 10 * time.Second}
 	if socksPort > 0 {
-		dialer, err := proxy.SOCKS5("tcp", "127.0.0.1:"+strconv.Itoa(socksPort), nil, proxy.Direct)
+		var auth *proxy.Auth
+		if a := currentSOCKSAuth(); a != nil {
+			auth = &proxy.Auth{User: a.User, Password: a.Pass}
+		}
+		dialer, err := proxy.SOCKS5("tcp", "127.0.0.1:"+strconv.Itoa(socksPort), auth, proxy.Direct)
 		if err != nil {
 			return nil, err
 		}

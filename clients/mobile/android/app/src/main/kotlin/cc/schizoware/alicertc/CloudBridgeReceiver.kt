@@ -20,12 +20,14 @@ class CloudBridgeReceiver : BroadcastReceiver() {
    try {
     when (action) {
      EXPORT -> {
-      val file = CloudSdk.exportForAdb(app)
+      // The only place cloud.json is copied to external storage, which adb
+      // can read without run-as; yartc-cloud deletes the copy after pulling.
+      val file = CloudSdk.exportForAdb(app, external = true)
       pending.resultCode = Activity.RESULT_OK
       pending.resultData = file.absolutePath
      }
      IMPORT -> {
-      val imported = CloudSdk.consumePending(app)
+      val imported = CloudSdk.consumePending(app, allowExternal = true)
       pending.resultCode = if (imported) Activity.RESULT_OK else Activity.RESULT_CANCELED
       pending.resultData = if (imported) "imported" else "no incoming.cloud.json"
      }

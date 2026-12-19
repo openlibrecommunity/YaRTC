@@ -3,6 +3,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -28,8 +29,30 @@ func Session(conn io.ReadWriteCloser, client bool) (*smux.Session, error) {
 	return smux.Server(conn, cfg)
 }
 
-// ServeSOCKS listens only on loopback.
+// Credentials are the SOCKS5 username and password (RFC 1929) the local
+// proxy demands. Both are 1..255 bytes.
+type Credentials struct {
+	User, Pass string
+}
+
+// Valid reports whether both fields fit RFC 1929.
+func (c Credentials) Valid() bool {
+	return len(c.User) > 0 && len(c.User) < 256 && len(c.Pass) > 0 && len(c.Pass) < 256
+}
+
+// ServeSOCKS listens only on loopback and accepts clients without
+// authentication.
 func ServeSOCKS(ctx context.Context, l net.Listener, s *smux.Session) error {
+	return ServeSOCKSAuth(ctx, l, s, nil)
+}
+
+// ServeSOCKSAuth is ServeSOCKS that, when auth is not nil, admits only clients
+// presenting these credentials. On Android this keeps apps that the VPN does
+// not route from reaching the tunnel through 127.0.0.1.
+func ServeSOCKSAuth(ctx context.Context, l net.Listener, s *smux.Session, auth *Credentials) error {
+	if auth != nil && !auth.Valid() {
+		return errors.New("invalid SOCKS credentials")
+	}
 	host, _, err := net.SplitHostPort(l.Addr().String())
 	if err != nil {
 		return err
@@ -65,11 +88,11 @@ func ServeSOCKS(ctx context.Context, l net.Listener, s *smux.Session) error {
 			continue
 		}
 		wg.Add(1)
-		go func() { defer wg.Done(); defer func() { <-sem }(); defer c.Close(); handleSOCKS(ctx, c, s) }()
+		go func() { defer wg.Done(); defer func() { <-sem }(); defer c.Close(); handleSOCKS(ctx, c, s, auth) }()
 	}
 }
 
-func handleSOCKS(ctx context.Context, c net.Conn, session *smux.Session) {
+func handleSOCKS(ctx context.Context, c net.Conn, session *smux.Session, auth *Credentials) {
 	_ = c.SetDeadline(time.Now().Add(15 * time.Second))
 	var h [2]byte
 	if _, err := io.ReadFull(c, h[:]); err != nil || h[0] != 5 || h[1] == 0 {
@@ -79,9 +102,13 @@ func handleSOCKS(ctx context.Context, c net.Conn, session *smux.Session) {
 	if _, err := io.ReadFull(c, methods); err != nil {
 		return
 	}
+	want := byte(0)
+	if auth != nil {
+		want = 2
+	}
 	accepted := false
 	for _, m := range methods {
-		if m == 0 {
+		if m == want {
 			accepted = true
 		}
 	}
@@ -89,7 +116,10 @@ func handleSOCKS(ctx context.Context, c net.Conn, session *smux.Session) {
 		_, _ = c.Write([]byte{5, 255})
 		return
 	}
-	if _, err := c.Write([]byte{5, 0}); err != nil {
+	if _, err := c.Write([]byte{5, want}); err != nil {
+		return
+	}
+	if auth != nil && !checkPassword(c, *auth) {
 		return
 	}
 	var requestHeader [4]byte
@@ -133,6 +163,35 @@ func handleSOCKS(ctx context.Context, c net.Conn, session *smux.Session) {
 	_ = c.SetDeadline(time.Time{})
 	_ = stream.SetDeadline(time.Time{})
 	relay(ctx, c, &framedConn{Conn: stream})
+}
+
+// checkPassword runs the RFC 1929 username/password exchange.
+func checkPassword(c net.Conn, auth Credentials) bool {
+	var ver [2]byte
+	if _, err := io.ReadFull(c, ver[:]); err != nil || ver[0] != 1 || ver[1] == 0 {
+		return false
+	}
+	user := make([]byte, int(ver[1]))
+	if _, err := io.ReadFull(c, user); err != nil {
+		return false
+	}
+	var n [1]byte
+	if _, err := io.ReadFull(c, n[:]); err != nil || n[0] == 0 {
+		return false
+	}
+	pass := make([]byte, int(n[0]))
+	if _, err := io.ReadFull(c, pass); err != nil {
+		return false
+	}
+	ok := subtle.ConstantTimeCompare(user, []byte(auth.User))&subtle.ConstantTimeCompare(pass, []byte(auth.Pass)) == 1
+	status := byte(1)
+	if ok {
+		status = 0
+	}
+	if _, err := c.Write([]byte{1, status}); err != nil {
+		return false
+	}
+	return ok
 }
 
 func readRequest(r io.Reader) (string, byte) {

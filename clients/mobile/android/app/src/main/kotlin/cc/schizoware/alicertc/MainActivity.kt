@@ -152,9 +152,13 @@ class MainActivity : FlutterActivity() {
    "loginPoll" -> background(result) { login?.poll() ?: throw IllegalStateException("Вход отменён") }
    "loginCancel" -> { login = null; result.success(null) }
 
+   "pairInspect" -> background(result) {
+    val p = Pairing.parseLink(call.argument<String>("link")!!)
+    mapOf("url" to p.url, "pin" to p.pin, "local" to p.local)
+   }
    "pairPrepare" -> background(result) {
     requireIdle()
-    val draft = Pairing.prepare(this, call.argument<String>("link")!!)
+    val draft = Pairing.prepare(this, call.argument<String>("link")!!, call.argument<Boolean>("external") ?: false)
     Vault.save(this, draft, "pair_draft")
     mapOf("label" to draft.optString("station_label", ""), "loggedIn" to AccountStore.isLoggedIn(this))
    }
@@ -197,7 +201,9 @@ class MainActivity : FlutterActivity() {
    "version" -> result.success(UpdateChecker.currentVersion(this))
    "openUrl" -> {
     try {
-     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url")!!)))
+     val uri = Uri.parse(call.argument<String>("url")!!)
+     require(uri.scheme == "https" && !uri.host.isNullOrEmpty())
+     startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
      result.success(true)
     } catch (_: Exception) {
      result.success(false)

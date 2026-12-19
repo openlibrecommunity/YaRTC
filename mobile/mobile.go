@@ -14,6 +14,9 @@ package mobile
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime/debug"
@@ -22,6 +25,7 @@ import (
 
 	"yartc/internal/callapp"
 	"yartc/internal/netprofile"
+	"yartc/internal/proxy"
 )
 
 // Listener receives the events of the running session. It is called from a
@@ -34,6 +38,9 @@ var (
 	mu      sync.Mutex
 	cancel  context.CancelFunc
 	stopped chan struct{}
+	// socksAuth guards the local SOCKS5 port of a VPN session: apps the VPN
+	// does not route could otherwise reach the tunnel through 127.0.0.1.
+	socksAuth *proxy.Credentials
 )
 
 // SetPlatform passes what only the app can know: the Android SDK level, the
@@ -56,7 +63,9 @@ func StartProxy(config string, l Listener) error {
 }
 
 // StartVPN runs the call and routes the TUN device tunFd through it. The core
-// takes a duplicate of the descriptor; the caller keeps its own.
+// takes a duplicate of the descriptor; the caller keeps its own. The local
+// SOCKS5 port then demands a random username and password that only the core
+// knows, so apps the VPN does not route cannot use it.
 func StartVPN(config string, tunFd int, l Listener) error {
 	if tunFd < 0 {
 		return errors.New("TUN descriptor unavailable")
@@ -98,6 +107,14 @@ func start(config string, tunFd int, l Listener) error {
 	if cancel != nil {
 		return errors.New("already running")
 	}
+	var auth *proxy.Credentials
+	if tunFd >= 0 {
+		var err error
+		if config, auth, err = withSOCKSAuth(config); err != nil {
+			return err
+		}
+	}
+	socksAuth = auth
 	ctx, c := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	cancel, stopped = c, done
@@ -110,7 +127,7 @@ func start(config string, tunFd int, l Listener) error {
 				l.OnEvent(fmt.Sprint("ERROR core panic: ", r))
 			}
 			mu.Lock()
-			cancel, stopped = nil, nil
+			cancel, stopped, socksAuth = nil, nil, nil
 			mu.Unlock()
 			close(done)
 			l.OnEvent("CORE_STOPPED")
@@ -118,7 +135,7 @@ func start(config string, tunFd int, l Listener) error {
 		var stopTunnel func()
 		if tunFd >= 0 {
 			var err error
-			if stopTunnel, err = startTunnel(tunFd, config); err != nil {
+			if stopTunnel, err = startTunnel(tunFd, config, auth); err != nil {
 				l.OnEvent("ERROR " + err.Error())
 				return
 			}
@@ -138,4 +155,32 @@ func start(config string, tunFd int, l Listener) error {
 		}
 	}()
 	return nil
+}
+
+// withSOCKSAuth puts fresh random socks_user and socks_pass into config.
+func withSOCKSAuth(config string) (string, *proxy.Credentials, error) {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(config), &m); err != nil {
+		return "", nil, errors.New("invalid private configuration")
+	}
+	auth := &proxy.Credentials{User: randomHex(8), Pass: randomHex(24)}
+	m["socks_user"], m["socks_pass"] = auth.User, auth.Pass
+	out, err := json.Marshal(m)
+	if err != nil {
+		return "", nil, err
+	}
+	return string(out), auth, nil
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// currentSOCKSAuth gives the credentials of the running VPN session, or nil.
+func currentSOCKSAuth() *proxy.Credentials {
+	mu.Lock()
+	defer mu.Unlock()
+	return socksAuth
 }

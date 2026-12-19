@@ -42,3 +42,24 @@ func TestQR(t *testing.T) {
 		t.Fatal(err, len(rows))
 	}
 }
+
+func TestWithSOCKSAuth(t *testing.T) {
+	cfg, auth, err := withSOCKSAuth(`{"listen":"127.0.0.1:1088","pairing_key":"k"}`)
+	if err != nil || auth == nil || !auth.Valid() {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(cfg), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["socks_user"] != auth.User || m["socks_pass"] != auth.Pass || m["listen"] != "127.0.0.1:1088" {
+		t.Fatal(cfg)
+	}
+	_, again, _ := withSOCKSAuth(`{}`)
+	if again.Pass == auth.Pass {
+		t.Fatal("credentials repeat")
+	}
+	if _, _, err := withSOCKSAuth(`not json`); err == nil {
+		t.Fatal("accepted bad config")
+	}
+}

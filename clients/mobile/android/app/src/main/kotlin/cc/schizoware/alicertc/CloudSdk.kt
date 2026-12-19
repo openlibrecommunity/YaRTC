@@ -31,9 +31,19 @@ object CloudSdk {
   return parseJson(raw) ?: parseRaw(raw) ?: error("Не удалось распознать cloud.json")
  }
 
- fun consumePending(c: Context): Boolean {
-  val pending = File(c.filesDir, "incoming.cloud.json")
-  if (!pending.exists()) return false
+ /**
+  * Imports incoming.cloud.json left by yartc-cloud push. The copy in external
+  * storage, where any app with storage access could plant one, is read only
+  * when [allowExternal]: on an explicit IMPORT from adb (DUMP-protected).
+  */
+ fun consumePending(c: Context, allowExternal: Boolean = false): Boolean {
+  val internal = File(c.filesDir, "incoming.cloud.json")
+  val external = if (allowExternal) c.getExternalFilesDir(null)?.let { File(it, "incoming.cloud.json") } else null
+  val pending = when {
+   internal.exists() -> internal
+   external != null && external.exists() -> external
+   else -> return false
+  }
   try {
    require(pending.length() <= MAX_JSON) { "Файл cloud.json слишком большой" }
    importCloud(c, pending.readBytes())
@@ -53,7 +63,7 @@ object CloudSdk {
    Vault.validate(session)
    Vault.save(c, session, "session")
   }
-  writeExport(c, cloud)
+  writeExport(c, cloud, external = false)
   return cloud
  }
 
@@ -126,9 +136,10 @@ object CloudSdk {
   }
  }
 
- fun exportForAdb(c: Context, cloud: JSONObject? = null): File {
+ /** Writes files/cloud.json; also to external storage only when [external]. */
+ fun exportForAdb(c: Context, cloud: JSONObject? = null, external: Boolean = false): File {
   val resolved = if (cloud != null) normalize(cloud) else extractFromDevice(c)
-  return writeExport(c, resolved)
+  return writeExport(c, resolved, external)
  }
 
  fun extractFromDevice(c: Context): JSONObject {
@@ -154,14 +165,12 @@ object CloudSdk {
    } catch (_: Exception) {
    }
   }
-  val candidates = mutableListOf(File(c.filesDir, "cloud.json"))
-  c.getExternalFilesDir(null)?.let { candidates.add(File(it, "cloud.json")) }
-  for (f in candidates) {
-   if (f.isFile && f.length() in 1..MAX_JSON) {
-    try {
-     return parse(f.readBytes())
-    } catch (_: Exception) {
-    }
+  // Only the app's own copy: external storage is not trusted.
+  val own = File(c.filesDir, "cloud.json")
+  if (own.isFile && own.length() in 1..MAX_JSON) {
+   try {
+    return parse(own.readBytes())
+   } catch (_: Exception) {
    }
   }
   scanYandexRoot()?.let { return it }
@@ -170,15 +179,17 @@ object CloudSdk {
   return tpl
  }
 
- private fun writeExport(c: Context, cloud: JSONObject): File {
+ private fun writeExport(c: Context, cloud: JSONObject, external: Boolean): File {
   val text = cloud.toString(2) + "\n"
   val internal = File(c.filesDir, "cloud.json")
   atomicWrite(internal, text.toByteArray(Charsets.UTF_8))
-  try {
-   c.getExternalFilesDir(null)?.let { dir ->
-    atomicWrite(File(dir, "cloud.json"), text.toByteArray(Charsets.UTF_8))
+  if (external) {
+   try {
+    c.getExternalFilesDir(null)?.let { dir ->
+     atomicWrite(File(dir, "cloud.json"), text.toByteArray(Charsets.UTF_8))
+    }
+   } catch (_: Exception) {
    }
-  } catch (_: Exception) {
   }
   return internal
  }
