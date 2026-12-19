@@ -1,0 +1,64 @@
+#!/bin/sh
+# Manages the YaRTC receiver on a Linux server; the same subcommands as
+# yartc-station on the speaker. The service runs as the yartc user under
+# systemd (yartc-exit.service); this script is run as root.
+set -eu
+DATA=/var/lib/yartc-exit
+BIN=/usr/local/libexec/yartc-exit-core
+UNIT=yartc-exit.service
+USER_NAME=yartc
+
+need_root(){ [ "$(id -u)" = 0 ] || { echo 'Run as root (sudo yartc-exit ...)'; exit 1; }; }
+fix_owner(){ chown -R "$USER_NAME:$USER_NAME" "$DATA" 2>/dev/null || true; }
+running(){ systemctl is-active --quiet "$UNIT"; }
+
+case "${1:-status}" in
+setup)
+ need_root
+ [ "$#" = 3 ] || { echo 'setup <dashboard-setup.json> <exit.json>'; exit 2; }
+ install -d -m 700 -o "$USER_NAME" -g "$USER_NAME" "$DATA"
+ "$BIN" --data "$DATA" --setup "$2"
+ install -m 600 "$3" "$DATA/exit.json"
+ fix_owner
+ echo "Setup complete. Initial API password is in $DATA/admin-password.txt."
+ ;;
+enable)
+ need_root
+ [ -s "$DATA/dashboard.json" ] || { echo 'Run setup first'; exit 1; }
+ systemctl enable --now "$UNIT"
+ echo 'Receiver started; HTTPS API port 8789'
+ ;;
+disable) need_root; systemctl disable --now "$UNIT";;
+start|stop|restart) need_root; systemctl "$1" "$UNIT";;
+status)
+ need_root
+ if [ -s "$DATA/dashboard.json" ]; then "$BIN" --data "$DATA" ctl status
+ elif running; then echo 'service: running'
+ else echo 'service: stopped'
+ fi
+ ;;
+vpn|outbound|label|cloud|password)
+ need_root
+ "$BIN" --data "$DATA" ctl "$@"
+ fix_owner
+ ;;
+pair)
+ need_root
+ # The address in the link must be the one the phone reaches: on a server
+ # behind NAT, pass the public one (yartc-exit pair 203.0.113.7:8789).
+ "$BIN" --data "$DATA" ctl "$@"
+ ;;
+renew-cert)
+ need_root
+ if running; then echo 'Stop the service before renewing the certificate'; exit 1; fi
+ "$BIN" --data "$DATA" --renew-cert
+ fix_owner
+ echo 'Certificate renewed'
+ ;;
+logs) need_root; journalctl -u "$UNIT" -n "${2:-50}" --no-pager;;
+info)
+ echo 'HTTPS API: https://<server-address>:8789/api/*'
+ echo "Initial password: $DATA/admin-password.txt"
+ ;;
+*) echo 'Usage: yartc-exit setup|enable|disable|start|stop|restart|status|vpn|outbound|label|pair|cloud|password|renew-cert|logs|info'; exit 2;;
+esac

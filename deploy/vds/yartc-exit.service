@@ -1,0 +1,46 @@
+# The YaRTC receiver on a Linux server. install.sh puts it in
+# /etc/systemd/system; "yartc-exit enable" starts it.
+[Unit]
+Description=YaRTC exit (receiver)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/yartc-exit/dashboard.json
+
+[Service]
+User=yartc
+Group=yartc
+ExecStart=/usr/local/libexec/yartc-exit-core --data /var/lib/yartc-exit
+Restart=on-failure
+RestartSec=3
+Environment=GOMEMLIMIT=96MiB
+StateDirectory=yartc-exit
+StateDirectoryMode=0700
+UMask=0077
+
+# The receiver needs the network and its own data directory, nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
