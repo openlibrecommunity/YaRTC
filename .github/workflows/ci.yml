@@ -110,7 +110,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$SDK/ndk/30.0.16248370" >> "$GITHUB_ENV"
 
       - name: analyze flutter app
-        working-directory: clients/mobile
+        working-directory: apps/android
         run: flutter analyze
 
       - name: build android apk

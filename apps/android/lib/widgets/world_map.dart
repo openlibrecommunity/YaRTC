@@ -52,9 +52,9 @@ class MapRegion {
 }
 
 /// Countries and regions, loaded once from the assets:
-/// - world.bin: Natural Earth 1:50m countries (tools/pack-world.js);
+/// - world.bin: Natural Earth 1:50m countries (tools/mapdata/pack-world.js);
 /// - regions.bin: Natural Earth 1:10m admin-1 regions of big countries and
-///   the other countries whole (tools/pack-regions.js).
+///   the other countries whole (tools/mapdata/pack-regions.js).
 /// Both public domain.
 class MapData {
   MapData._(this.world, this.regions);

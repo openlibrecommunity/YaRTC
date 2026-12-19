@@ -22,7 +22,7 @@ func (Station) Build() error {
 	return sh.RunWithV(map[string]string{
 		"GOOS": "linux", "GOARCH": "arm", "GOARM": "7", "CGO_ENABLED": "0",
 	}, "go", "build", "-tags", "station_only", "-trimpath", "-ldflags=-s -w",
-		"-o", filepath.Join("dist", "yartc-station-armv7"), "./cmd/yartc-station")
+		"-o", filepath.Join("dist", "yartc-station-armv7"), "./cmd/yartc-exit")
 }
 
 // Package builds and packs the receiver with yam-publish.
@@ -32,7 +32,7 @@ func (Station) Package() error {
 	if err != nil {
 		return err
 	}
-	yam := filepath.Join("packaging", "yam")
+	yam := filepath.Join("deploy", "station")
 	if err := sh.RunV(publisher, "pack", "--source", yam, "--platform", "bergamot",
 		"--profiles", filepath.Join(yam, "platforms"), "--output", stationPackage); err != nil {
 		return err

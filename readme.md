@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.jpg" alt="logo" width="300">
+<img src="docs/logo.jpg" alt="logo" width="300">
 
 VPN over a Yandex Station.
 
@@ -45,7 +45,7 @@ Run as root from the directory with the package:
 
 ### android
 
-The client is a Flutter app (Material 3) over a Go core: the call and the tunnel run in the app process, bound with gomobile from [mobile](mobile). Android 10+ on arm64. Build with Go 1.27.3+, JDK 21, Flutter 3.50+, Android SDK Platform 36 and an NDK:
+The client is a Flutter app (Material 3) over a Go core: the call and the tunnel run in the app process, bound with gomobile from [apps/android/core](apps/android/core). Android 10+ on arm64. Build with Go 1.27.3+, JDK 21, Flutter 3.50+, Android SDK Platform 36 and an NDK:
 
 ```sh
 export ANDROID_HOME=/path/to/android-sdk          # with ndk/<version> inside, or set ANDROID_NDK_HOME
@@ -54,7 +54,7 @@ go tool mage android:build                         # gomobile bind, then flutter
 adb install -r dist/YARTC-android-arm64.apk
 ```
 
-Keep the keystore in `YARTC_SIGNING_DIR`: installed apps only update in place from APKs signed with the same key. `go tool mage android:core` rebuilds only the Go AAR, for working on the app with `flutter run` in [clients/mobile](clients/mobile).
+Keep the keystore in `YARTC_SIGNING_DIR`: installed apps only update in place from APKs signed with the same key. `go tool mage android:core` rebuilds only the Go AAR, for working on the app with `flutter run` in [apps/android](apps/android).
 
 While connected, the notification shows the state, the exit country and city with its flag, the exit IP and its network, and a Disconnect button. The location is looked up through the tunnel itself, from ipinfo.io or, if that fails, ipwho.is; both are open APIs with no key. The **YaRTC** Quick Settings tile shows the same state and location and toggles the connection; add it from the shade's edit menu.
 
@@ -71,16 +71,17 @@ go run ./cmd/yartc-cloud push cloud.json
 
 ```text
 cmd/
-  yartc-station/     receiver that runs on the speaker
+  yartc-exit/        receiver: answers the call and lets the traffic out
   yartc-prepare/     generates dashboard-setup.json and exit.json
   yartc-installer/   interactive installer (ADB or SSH)
   yartc-cloud/       pulls and pushes cloud.json through the Android app
 internal/            shared Go packages (SIP, media, proxy, dashboard, ...)
-mobile/              Go core of the Android app (gomobile)
-clients/mobile/      Flutter app and its Android host
-packaging/yam/       YAM package description for the station
+apps/android/        Flutter app and its Android host
+  core/              Go core of the app (gomobile)
+deploy/station/      YAM package for the speaker
+tools/mapdata/       scripts that pack the map assets of the app
 magefiles/           build targets: go tool mage -l
-assets/              images used by this readme
+docs/                images used by this readme
 dist/                build output (not tracked)
 ```
 

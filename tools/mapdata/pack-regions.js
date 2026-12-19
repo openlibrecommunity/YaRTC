@@ -9,7 +9,7 @@
 // Only outer rings are kept: the app draws borders and finds the smallest
 // region around a point, so holes (Moscow inside Moscow Oblast) don't matter.
 //
-//   node tools/pack-regions.js ne_10m_admin_1_states_provinces.geojson \
+//   node tools/mapdata/pack-regions.js ne_10m_admin_1_states_provinces.geojson \
 //     ne_50m_admin_0_countries.geojson regions.bin 0.03 2500000
 // The last number is the area, in km², from which a country is split.
 const fs = require('fs');

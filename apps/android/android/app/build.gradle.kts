@@ -62,7 +62,7 @@ kotlin {
 }
 
 dependencies {
-    // The Go core, built by "go tool mage android:core" (gomobile bind ./mobile).
+    // The Go core, built by "go tool mage android:core" (gomobile bind ./apps/android/core).
     implementation(files("libs/yartc-core.aar"))
 }
 

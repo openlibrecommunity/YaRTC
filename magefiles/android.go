@@ -16,13 +16,13 @@ import (
 	"yartc/internal/buildutil"
 )
 
-// Android builds the phone client: a Flutter app over the Go core in ./mobile.
+// Android builds the phone client: a Flutter app over the Go core in apps/android/core.
 type Android mg.Namespace
 
 // appDir is the Flutter project.
-var appDir = filepath.Join("clients", "mobile")
+var appDir = filepath.Join("apps", "android")
 
-// Core binds the Go core (./mobile) into the AAR the app links against. It
+// Core binds the Go core (apps/android/core) into the AAR the app links against. It
 // needs ANDROID_HOME and an NDK (ANDROID_NDK_HOME or the newest one in the SDK).
 func (Android) Core() error {
 	sdk, ndk, err := androidSDK()
@@ -49,7 +49,7 @@ func (Android) Core() error {
 	}
 	return sh.RunWithV(env, filepath.Join(bin, executable("gomobile")), "bind",
 		"-target=android/arm64", "-androidapi", "29", "-javapkg=cc.schizoware.alicertc.core",
-		"-trimpath", "-ldflags=-checklinkname=0 -s -w", "-o", out, "./mobile")
+		"-trimpath", "-ldflags=-checklinkname=0 -s -w", "-o", out, "./apps/android/core")
 }
 
 // Build creates the release APK for arm64 in dist. It is signed with
