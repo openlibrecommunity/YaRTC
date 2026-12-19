@@ -33,13 +33,13 @@ class YartcApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return CoreScope(
       core: core,
-      child: ValueListenableBuilder<Color?>(
-        valueListenable: core.systemSeed,
-        builder: (context, systemSeed, _) => MaterialApp(
+      child: ValueListenableBuilder<SystemPalette?>(
+        valueListenable: core.systemPalette,
+        builder: (context, system, _) => MaterialApp(
           title: 'YaRTC',
           debugShowCheckedModeBanner: false,
-          theme: buildTheme(Brightness.light, systemSeed: systemSeed),
-          darkTheme: buildTheme(Brightness.dark, systemSeed: systemSeed),
+          theme: buildTheme(Brightness.light, system: system),
+          darkTheme: buildTheme(Brightness.dark, system: system),
           home: const Shell(),
         ),
       ),

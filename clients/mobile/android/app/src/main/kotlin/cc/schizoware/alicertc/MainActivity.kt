@@ -335,13 +335,41 @@ class MainActivity : FlutterActivity() {
  @Volatile private var avatarTried = false
 
  /**
-  * Material You (Monet) seed on Android 12+: the wallpaper accent the system
-  * palette is built from, or null where there is none.
+  * The accent the system UI is painted with on Android 12+, as a seed colour
+  * and a palette style (TONAL_SPOT, CONTENT, VIBRANT, …), or null where there
+  * is none. In order:
+  *  - ColorOS / OxygenOS: the colour picked in Personalisation (white, for
+  *    instance), which its system UI uses instead of the wallpaper palette;
+  *  - AOSP: the palette and style picked in Wallpaper & style;
+  *  - the Monet accent of the wallpaper.
   */
  private fun systemColors(): Map<String, Any?>? {
   if (Build.VERSION.SDK_INT < 31) return null
-  return mapOf("seed" to getColor(android.R.color.system_accent1_500))
+  val oplus = readSetting { android.provider.Settings.System.getString(contentResolver, "icon_material_style_and_seed_color") }
+  oplus?.split(',')?.map { it.trim() }?.let { p ->
+   val seed = p.getOrNull(1)?.toIntOrNull()
+   if (seed != null) return mapOf("seed" to seed, "style" to p[0], "source" to "oplus")
+  }
+  val aosp = readSetting { android.provider.Settings.Secure.getString(contentResolver, "theme_customization_overlay_packages") }
+  if (aosp != null) {
+   try {
+    val j = JSONObject(aosp)
+    val palette = j.optString("android.theme.customization.system_palette")
+    if (palette.matches(Regex("[0-9a-fA-F]{6,8}"))) {
+     return mapOf(
+      "seed" to (palette.toLong(16) or 0xFF000000L).toInt(),
+      "style" to j.optString("android.theme.customization.theme_style", "TONAL_SPOT"),
+      "source" to "aosp",
+     )
+    }
+   } catch (_: Exception) {
+   }
+  }
+  return mapOf("seed" to getColor(android.R.color.system_accent1_500), "style" to "TONAL_SPOT", "source" to "monet")
  }
+
+ /** Hidden settings may be unreadable for apps on some builds. */
+ private fun readSetting(read: () -> String?): String? = try { read()?.takeIf { it.isNotBlank() } } catch (_: Exception) { null }
 
  private fun accountMap(): Map<String, Any?>? {
   val profile = AccountStore.load(this) ?: return null

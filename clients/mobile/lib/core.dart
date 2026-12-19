@@ -3,7 +3,21 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart' show Color, FileImage;
+import 'package:material_ui/material_ui.dart' show AppLifecycleListener, Color, FileImage;
+
+/// The accent the system UI uses: a seed colour and the palette style the
+/// system derives its scheme with (Android's ThemeStyle names).
+class SystemPalette {
+  const SystemPalette(this.seed, this.style);
+  final Color seed;
+  final String style;
+
+  @override
+  bool operator ==(Object other) => other is SystemPalette && other.seed == seed && other.style == style;
+
+  @override
+  int get hashCode => Object.hash(seed, style);
+}
 
 /// Where the tunnel exits, as ipinfo.io or ipwho.is see it through the core.
 class GeoInfo {
@@ -180,6 +194,8 @@ class Release {
 class Core extends ChangeNotifier {
   Core() {
     _events.receiveBroadcastStream().listen(_onEvent);
+    // The accent may have been changed in the system settings meanwhile.
+    AppLifecycleListener(onResume: _loadSystemColors);
     refresh();
   }
 
@@ -230,13 +246,13 @@ class Core extends ChangeNotifier {
 
   Future<T?> _call<T>(String method, [Map<String, Object?>? args]) => _methods.invokeMethod<T>(method, args);
 
-  /// Material You seed from the wallpaper (Android 12+), null for the brand colour.
-  final systemSeed = ValueNotifier<Color?>(null);
+  /// The system accent (Android 12+), null for the brand colour.
+  final systemPalette = ValueNotifier<SystemPalette?>(null);
 
   Future<void> _loadSystemColors() async {
     final m = await _call<Map<Object?, Object?>>('systemColors');
     final seed = (m?['seed'] as num?)?.toInt();
-    systemSeed.value = seed == null ? null : Color(seed);
+    systemPalette.value = seed == null ? null : SystemPalette(Color(seed), m?['style'] as String? ?? 'TONAL_SPOT');
   }
 
   Future<void> refresh() async {

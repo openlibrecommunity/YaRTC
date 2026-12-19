@@ -1,17 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'core.dart';
+
 /// Brand seed: the violet of Alice, used where the system has no Material You
 /// palette (Android 10–11). Everything else is derived by Material 3.
 const seed = Color(0xFF6C47FF);
 
-/// [systemSeed] is the wallpaper accent from Android 12+; the scheme is then
-/// built the way the system builds its own (tonal spot), so the app matches
-/// the shade, the launcher and other Material You apps.
-ThemeData buildTheme(Brightness brightness, {Color? systemSeed}) {
+/// [system] is the accent of the system UI on Android 12+; the scheme is then
+/// built with the same style the system uses, so the app matches the shade,
+/// the launcher and other Material You apps (a white accent stays white).
+ThemeData buildTheme(Brightness brightness, {SystemPalette? system}) {
   final scheme = ColorScheme.fromSeed(
-    seedColor: systemSeed ?? seed,
+    seedColor: system?.seed ?? seed,
     brightness: brightness,
-    dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
+    dynamicSchemeVariant: system == null ? DynamicSchemeVariant.tonalSpot : variantOf(system.style),
   );
   final base = ThemeData(colorScheme: scheme, useMaterial3: true, brightness: brightness);
   return base.copyWith(
@@ -39,6 +41,19 @@ ThemeData buildTheme(Brightness brightness, {Color? systemSeed}) {
     ),
   );
 }
+
+/// Android's ThemeStyle names mapped to Material's scheme variants.
+DynamicSchemeVariant variantOf(String style) => switch (style.toUpperCase()) {
+  'CONTENT' => DynamicSchemeVariant.content,
+  'FIDELITY' => DynamicSchemeVariant.fidelity,
+  'VIBRANT' => DynamicSchemeVariant.vibrant,
+  'EXPRESSIVE' => DynamicSchemeVariant.expressive,
+  'SPRITZ' => DynamicSchemeVariant.neutral,
+  'RAINBOW' => DynamicSchemeVariant.rainbow,
+  'FRUIT_SALAD' => DynamicSchemeVariant.fruitSalad,
+  'MONOCHROMATIC' => DynamicSchemeVariant.monochrome,
+  _ => DynamicSchemeVariant.tonalSpot,
+};
 
 /// Colors of the tunnel state, in the spirit of VPN apps: green when traffic
 /// is protected, amber while connecting, the error color while unprotected.
