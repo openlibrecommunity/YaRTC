@@ -105,17 +105,36 @@ class DemoClient {
         lon: 76.8897,
       ),
     ),
+    _DemoStation(
+      'demo-vds',
+      'VDS во Франкфурте',
+      'Станция Мини 3',
+      GeoInfo(
+        ip: '198.51.100.200',
+        country: 'Германия',
+        countryCode: 'DE',
+        city: 'Франкфурт-на-Майне',
+        org: 'Демо · дата-центр',
+        lat: 50.1109,
+        lon: 8.6821,
+      ),
+      server: true,
+    ),
   ];
 
   /// The stations as the UI sees them, each with where it comes out.
-  List<Station> list() => [for (final s in _stations) Station(s.id, '${s.label} · демо', '', s.speaker, '', s.exit)];
+  List<Station> list() => [
+    for (final s in _stations)
+      Station(s.id, '${s.label} · демо', '', s.speaker, '', s.exit, s.server ? 'server' : 'station'),
+  ];
 
   /// Where a connect through this station comes out.
   GeoInfo exitOf(String id) => _stations.firstWhere((s) => s.id == id, orElse: () => _stations.first).exit;
 }
 
 class _DemoStation {
-  const _DemoStation(this.id, this.label, this.speaker, this.exit);
+  const _DemoStation(this.id, this.label, this.speaker, this.exit, {this.server = false});
+  final bool server;
   final String id;
   final String label;
   final String speaker;

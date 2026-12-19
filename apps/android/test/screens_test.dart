@@ -203,6 +203,23 @@ void main() {
     expect(map.regionAt(const MapPoint(59.437, 24.7536))?.name, 'Эстония');
     expect(map.regionAt(const MapPoint(59.437, 24.7536))?.isCountry, isTrue);
     await expectLater(find.byType(YartcApp), matchesGoldenFile('goldens/demo_map_dark.png'));
+    // A receiver on a server shows up as one, with its exit in the data centre.
+    final vds = core.stations.singleWhere((s) => s.isServer);
+    expect(vds.id, 'demo-vds');
+    await core.select(vds.id);
+    await core.connect();
+    await tester.pump(const Duration(seconds: 5));
+    expect(core.state.geo?.countryCode, 'DE');
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.textContaining('Сервер'), findsOneWidget);
+    expect(find.byIcon(Icons.dns_rounded), findsOneWidget);
+    await expectLater(find.byType(YartcApp), matchesGoldenFile('goldens/demo_server_dark.png'));
+    await core.disconnect();
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     await core.setDemo(false);
     await tester.pumpWidget(const SizedBox());
   });

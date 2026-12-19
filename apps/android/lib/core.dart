@@ -119,7 +119,7 @@ class ConnState {
 }
 
 class Station {
-  const Station(this.id, this.label, this.exitIp, this.speaker, this.url, [this.geo]);
+  const Station(this.id, this.label, this.exitIp, this.speaker, this.url, [this.geo, this.kind = 'station']);
 
   factory Station.fromMap(Map<Object?, Object?> m) => Station(
     m['id'] as String? ?? '',
@@ -128,6 +128,7 @@ class Station {
     m['speaker'] as String? ?? '',
     m['url'] as String? ?? '',
     m['geo'] is Map ? GeoInfo.fromMap(m['geo'] as Map<Object?, Object?>) : null,
+    m['kind'] as String? ?? 'station',
   );
 
   final String id;
@@ -138,6 +139,11 @@ class Station {
 
   /// Where its tunnel came out last time, for the map before connecting.
   final GeoInfo? geo;
+
+  /// Where the receiver runs: 'station' (a speaker) or 'server' (a VDS).
+  final String kind;
+
+  bool get isServer => kind == 'server';
 
   /// The name the model is guessed from.
   String get modelName => '$label $speaker';

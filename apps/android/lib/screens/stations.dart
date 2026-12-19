@@ -138,7 +138,7 @@ Future<void> chooseStation(BuildContext context, {List<Station>? only, String? t
           children: [
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Text(title ?? 'Через какую колонку', style: Theme.of(sheetContext).textTheme.titleLarge),
+              child: Text(title ?? 'Через что выходить', style: Theme.of(sheetContext).textTheme.titleLarge),
             ),
             for (final s in only ?? core.stations)
               ListTile(
@@ -146,7 +146,7 @@ Future<void> chooseStation(BuildContext context, {List<Station>? only, String? t
                 leading: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    StationImage(name: s.modelName, size: 44),
+                    StationImage(name: s.modelName, server: s.isServer, size: 44),
                     if (s.id == core.active?.id)
                       Positioned(
                         right: -2,
@@ -232,5 +232,8 @@ Future<void> addStation(BuildContext context) {
   );
 }
 
-String _details(Station s) =>
-    [if (s.exitIp.isNotEmpty) 'IP ${s.exitIp}', if (s.speaker.isNotEmpty) 'звонок на «${s.speaker}»'].join(' · ');
+String _details(Station s) => [
+  if (s.isServer) 'Сервер',
+  if (s.exitIp.isNotEmpty) 'IP ${s.exitIp}',
+  if (s.speaker.isNotEmpty) 'звонок на «${s.speaker}»',
+].join(' · ');

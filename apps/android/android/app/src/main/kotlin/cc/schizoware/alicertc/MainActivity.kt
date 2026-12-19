@@ -329,6 +329,7 @@ class MainActivity : FlutterActivity() {
      "exitIp" to it.exitIp,
      "speaker" to it.config.optString("speaker", ""),
      "url" to it.config.optString("station_url", ""),
+     "kind" to it.config.optString("station_kind", "station"),
      "geo" to Geo.remembered(this, it.id)?.toMap(),
     )
    },

@@ -22,17 +22,38 @@ String stationAsset(String name) {
   return 'assets/stations/$model.webp';
 }
 
+/// A station render, or a server glyph when the receiver runs on a VDS.
 class StationImage extends StatelessWidget {
-  const StationImage({super.key, required this.name, this.size = 48});
+  const StationImage({super.key, required this.name, this.size = 48, this.server = false});
   final String name;
   final double size;
+  final bool server;
 
   @override
-  Widget build(BuildContext context) => Image.asset(
-    stationAsset(name),
-    width: size,
-    height: size,
-    fit: BoxFit.contain,
-    filterQuality: FilterQuality.medium,
-  );
+  Widget build(BuildContext context) {
+    if (server) {
+      final scheme = Theme.of(context).colorScheme;
+      return SizedBox.square(
+        dimension: size,
+        child: Center(
+          child: Container(
+            width: size * 0.84,
+            height: size * 0.84,
+            decoration: BoxDecoration(
+              color: scheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(size * 0.26),
+            ),
+            child: Icon(Icons.dns_rounded, size: size * 0.5, color: scheme.onSecondaryContainer),
+          ),
+        ),
+      );
+    }
+    return Image.asset(
+      stationAsset(name),
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+    );
+  }
 }

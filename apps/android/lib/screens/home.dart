@@ -328,16 +328,20 @@ class _StationButton extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(8, 6, 16, 6),
           child: Row(
             children: [
-              StationImage(name: s?.modelName ?? '', size: 44),
+              StationImage(name: s?.modelName ?? '', server: s?.isServer ?? false, size: 44),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(s?.label ?? 'Колонка не выбрана', style: text.titleMedium, overflow: TextOverflow.ellipsis),
-                    if (s != null && (s.speaker.isNotEmpty || _regionOf(s) != null))
+                    if (s != null && (s.isServer || s.speaker.isNotEmpty || _regionOf(s) != null))
                       Text(
-                        [?_regionOf(s), if (s.speaker.isNotEmpty) 'звонок на «${s.speaker}»'].join(' · '),
+                        [
+                          if (s.isServer) 'Сервер',
+                          ?_regionOf(s),
+                          if (s.speaker.isNotEmpty) 'звонок на «${s.speaker}»',
+                        ].join(' · '),
                         style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                         overflow: TextOverflow.ellipsis,
                       ),

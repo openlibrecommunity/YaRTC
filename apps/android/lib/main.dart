@@ -173,7 +173,7 @@ Future<void> pairStation(BuildContext context, String link, {bool external = fal
     context: context,
     builder: (context) => AlertDialog(
       icon: Icon(info.local ? Icons.link : Icons.warning_amber),
-      title: const Text('Привязать колонку?'),
+      title: Text(info.local ? 'Привязать колонку?' : 'Привязать сервер?'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -182,13 +182,13 @@ Future<void> pairStation(BuildContext context, String link, {bool external = fal
           if (!info.local) ...[
             const SizedBox(height: 8),
             Text(
-              'Это адрес не из локальной сети. Привязывайте, только если это ваша станция: '
-              'ей уйдёт токен аккаунта Яндекса.',
+              'Это адрес не из локальной сети, так выглядит свой сервер (VDS). Привязывайте, '
+              'только если он ваш: ему уйдёт токен аккаунта Яндекса.',
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ],
           const SizedBox(height: 12),
-          const Text('Сверьте отпечаток с тем, что показывает панель станции:'),
+          Text('Сверьте отпечаток с тем, что показывает ${info.local ? 'панель станции' : 'команда yartc-exit pair'}:'),
           const SizedBox(height: 12),
           SelectableText(groups.join(' '), style: const TextStyle(fontFamily: 'monospace', height: 1.5)),
         ],
