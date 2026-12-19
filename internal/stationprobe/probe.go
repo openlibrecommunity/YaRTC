@@ -131,7 +131,7 @@ func (d *Detection) resolvePlatform() {
 
 // archFromUname maps a `uname -m` string to a Go build arch.
 func archFromUname(m string) (goarch, goarm string) {
-	switch strings.ToLower(strings.TrimSpace(m)) {
+	switch normUname(m) {
 	case "aarch64", "arm64", "armv8", "armv8l":
 		return "arm64", ""
 	case "armv7l", "armv7", "arm":
@@ -143,6 +143,74 @@ func archFromUname(m string) (goarch, goarm string) {
 	default:
 		return "arm64", "" // most current speakers are 64-bit ARM
 	}
+}
+
+func normUname(m string) string { return strings.ToLower(strings.TrimSpace(m)) }
+
+// Lookup returns the build settings for a known YAM platform id.
+func Lookup(id string) (Platform, bool) {
+	p, ok := known[id]
+	return p, ok
+}
+
+// BuildPlan is everything needed to build and pack the station for a speaker:
+// the core's Go build arch, and the YAM profile describing the device (whose
+// arch/triple follow uname, independent of the core's arch — bergamot ships an
+// armv7 core on a 64-bit device, so the two differ).
+type BuildPlan struct {
+	Platform      string // YAM platform id (pack --platform, yam.yaml targets)
+	Label         string // human label for the station
+	CoreGOARCH    string // GOARCH for the station core binary
+	CoreGOARM     string // GOARM when CoreGOARCH is "arm"
+	ProfileArch   string // YAM profile arch (device arch, e.g. aarch64)
+	ProfileTriple string // YAM profile target triple
+}
+
+// profileArchTriple maps a device uname to the YAM profile arch and triple.
+func profileArchTriple(uname string) (arch, triple string) {
+	switch normUname(uname) {
+	case "aarch64", "arm64", "armv8", "armv8l":
+		return "aarch64", "aarch64-unknown-linux-musl"
+	case "armv7l", "armv7", "arm":
+		return "armv7", "armv7-unknown-linux-musleabihf"
+	case "x86_64", "amd64":
+		return "x86_64", "x86_64-unknown-linux-musl"
+	default:
+		return "aarch64", "aarch64-unknown-linux-musl"
+	}
+}
+
+// Plan derives a BuildPlan from a detection. The core arch comes from the
+// platform table (a deliberate build choice) and falls back to uname; the
+// profile always follows the device's real arch.
+func (d Detection) Plan() BuildPlan {
+	label := d.Platform.Label
+	if label == "" {
+		label = d.Model
+	}
+	arch, triple := profileArchTriple(d.Uname)
+	return BuildPlan{
+		Platform:      d.Platform.ID,
+		Label:         label,
+		CoreGOARCH:    d.Platform.GOARCH,
+		CoreGOARM:     d.Platform.GOARM,
+		ProfileArch:   arch,
+		ProfileTriple: triple,
+	}
+}
+
+// ProfileYAML is the YAM platform profile (deploy/station/platforms/<id>.yaml)
+// for this plan. It matches the hand-written bergamot.yaml for that platform.
+func (p BuildPlan) ProfileYAML() string {
+	return fmt.Sprintf(`id: %s
+arch: %s
+triple: %s
+paths:
+  root: /data/yam
+  etc: /data/yam/etc
+  var: /data/yam/var
+  run: /tmp/yam
+`, p.Platform, p.ProfileArch, p.ProfileTriple)
 }
 
 // OAuthClient is a discovered client plus where it came from.

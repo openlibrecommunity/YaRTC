@@ -27,6 +27,7 @@ import (
 func main() {
 	adb := flag.String("adb", "adb", "path to adb")
 	serial := flag.String("s", "", "adb device serial (default: the only device)")
+	plan := flag.Bool("plan", false, "print the station build plan and the env that drives the build")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -58,6 +59,28 @@ func main() {
 	fmt.Printf("  GOARCH      %s%s\n", orDash(det.Platform.GOARCH), goarmNote(det.Platform.GOARM))
 	if det.Platform.Triple != "" {
 		fmt.Printf("  triple      %s\n", det.Platform.Triple)
+	}
+
+	if *plan {
+		p := det.Plan()
+		fmt.Println("Build plan")
+		fmt.Printf("  platform    %s\n", orDash(p.Platform))
+		fmt.Printf("  label       %s\n", orDash(p.Label))
+		fmt.Printf("  core        GOARCH=%s%s\n", orDash(p.CoreGOARCH), goarmNote(p.CoreGOARM))
+		fmt.Printf("  profile     arch=%s triple=%s\n", p.ProfileArch, p.ProfileTriple)
+		fmt.Println("Build env (go tool mage station:package)")
+		fmt.Printf("  YARTC_STATION_PLATFORM=%s\n", p.Platform)
+		fmt.Printf("  YARTC_STATION_LABEL=%q\n", p.Label)
+		fmt.Printf("  YARTC_STATION_GOARCH=%s\n", p.CoreGOARCH)
+		if p.CoreGOARM != "" {
+			fmt.Printf("  YARTC_STATION_GOARM=%s\n", p.CoreGOARM)
+		}
+		fmt.Printf("  YARTC_STATION_PROFILE_ARCH=%s\n", p.ProfileArch)
+		fmt.Printf("  YARTC_STATION_PROFILE_TRIPLE=%s\n", p.ProfileTriple)
+		fmt.Println("Generated profile (platforms/" + p.Platform + ".yaml)")
+		for _, line := range strings.Split(strings.TrimRight(p.ProfileYAML(), "\n"), "\n") {
+			fmt.Printf("  %s\n", line)
+		}
 	}
 
 	client, err := stationprobe.FindOAuthClient(ctx, r)
