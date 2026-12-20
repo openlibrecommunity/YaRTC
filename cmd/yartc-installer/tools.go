@@ -10,15 +10,14 @@ import (
 	"strings"
 )
 
-// tools says where the packages and the two helper programs come from:
+// tools says where the station package and the two helper programs come from:
 // the repository (built with Go) or the files embedded in a release binary.
 type tools struct {
-	dir      string   // working directory of the helpers
-	pkg      string   // YARTC-station.yampkg
-	packages string   // directory with the server packages, YARTC-vds-linux-*.tar.gz
-	prepare  []string // yartc-prepare command line
-	cloud    []string // yartc-cloud command line
-	bundled  bool
+	dir     string   // working directory of the helpers
+	pkg     string   // YARTC-station.yampkg
+	prepare []string // yartc-prepare command line
+	cloud   []string // yartc-cloud command line
+	bundled bool
 }
 
 // findTools returns the tools and a function that removes extracted files.
@@ -38,11 +37,10 @@ func findTools(files fs.FS) (tools, func(), error) {
 		return tools{}, nil, errors.New("не найден go: установите Go 1.27.3+ и добавьте его в PATH")
 	}
 	return tools{
-		dir:      root,
-		pkg:      filepath.Join(root, "dist", packageFile),
-		packages: filepath.Join(root, "dist"),
-		prepare:  []string{"go", "run", "./cmd/yartc-prepare"},
-		cloud:    []string{"go", "run", "./cmd/yartc-cloud"},
+		dir:     root,
+		pkg:     filepath.Join(root, "dist", packageFile),
+		prepare: []string{"go", "run", "./cmd/yartc-prepare"},
+		cloud:   []string{"go", "run", "./cmd/yartc-cloud"},
 	}, func() {}, nil
 }
 
@@ -57,12 +55,11 @@ func extractTools(files fs.FS, cwd string) (tools, func(), error) {
 		suffix = ".exe"
 	}
 	t := tools{
-		dir:      cwd,
-		pkg:      filepath.Join(tmp, packageFile),
-		packages: tmp,
-		prepare:  []string{filepath.Join(tmp, "yartc-prepare"+suffix)},
-		cloud:    []string{filepath.Join(tmp, "yartc-cloud"+suffix)},
-		bundled:  true,
+		dir:     cwd,
+		pkg:     filepath.Join(tmp, packageFile),
+		prepare: []string{filepath.Join(tmp, "yartc-prepare"+suffix)},
+		cloud:   []string{filepath.Join(tmp, "yartc-cloud"+suffix)},
+		bundled: true,
 	}
 	for _, path := range []string{t.pkg, t.prepare[0], t.cloud[0]} {
 		data, err := fs.ReadFile(files, filepath.Base(path))
@@ -72,16 +69,6 @@ func extractTools(files fs.FS, cwd string) (tools, func(), error) {
 		if err != nil {
 			cleanup()
 			return tools{}, nil, err
-		}
-	}
-	// Server packages are optional: without them only a speaker can be set up.
-	for _, arch := range []string{"amd64", "arm64"} {
-		name := serverPackage(arch)
-		if data, err := fs.ReadFile(files, name); err == nil {
-			if err := os.WriteFile(filepath.Join(tmp, name), data, 0600); err != nil {
-				cleanup()
-				return tools{}, nil, err
-			}
 		}
 	}
 	return t, cleanup, nil

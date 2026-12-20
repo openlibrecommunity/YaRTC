@@ -18,7 +18,7 @@ func TestLoadFont(t *testing.T) {
 	if !ok {
 		t.Skip("the console does not report its font")
 	}
-	restore, _ := loadFont()
+	restore := loadFont()
 	during, _ := getConsoleFont(console)
 	restore()
 	after, _ := getConsoleFont(console)

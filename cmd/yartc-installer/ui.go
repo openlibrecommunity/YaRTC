@@ -2,18 +2,16 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
-	"github.com/mdp/qrterminal/v3"
 	"golang.org/x/term"
 )
 
@@ -28,69 +26,37 @@ const (
 
 var errInterrupted = errors.New("прервано пользователем")
 
-func paint(color bool, code, text string) string {
-	if !color {
+// prompter talks to the user. On a terminal it draws menus and spinners; with
+// redirected input or output it falls back to plain numbered questions.
+type prompter struct {
+	ctx   context.Context
+	in    *bufio.Reader
+	out   io.Writer
+	tty   bool
+	color bool
+}
+
+func newPrompter(in io.Reader, out io.Writer) *prompter {
+	return &prompter{ctx: context.Background(), in: bufio.NewReader(in), out: out}
+}
+
+func newTerminal(ctx context.Context) *prompter {
+	p := newPrompter(os.Stdin, os.Stdout)
+	p.ctx = ctx
+	p.tty = term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) &&
+		os.Getenv("TERM") != "dumb" && enableANSI()
+	p.color = p.tty && os.Getenv("NO_COLOR") == ""
+	return p
+}
+
+func (p *prompter) paint(code, text string) string {
+	if !p.color {
 		return text
 	}
 	return "\x1b[" + code + "m" + text + "\x1b[0m"
 }
 
-// prompter talks to the user. On a terminal it runs the full-screen interface
-// (screen); with redirected input or output it falls back to plain numbered
-// questions, which scripts and tests use.
-type prompter struct {
-	ctx    context.Context
-	in     *bufio.Reader
-	out    io.Writer
-	scr    *screen // nil in plain mode
-	tty    bool    // the full-screen interface is running
-	color  bool
-	closer func()
-}
-
-func newPrompter(in io.Reader, out io.Writer) *prompter {
-	return &prompter{ctx: context.Background(), in: bufio.NewReader(in), out: out, closer: func() {}}
-}
-
-// newTerminal opens the full-screen interface when both ends are a terminal
-// that understands escape sequences. cancel is called on Ctrl+C.
-func newTerminal(ctx context.Context, cancel context.CancelFunc) *prompter {
-	p := newPrompter(os.Stdin, os.Stdout)
-	p.ctx = ctx
-	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) || os.Getenv("TERM") == "dumb" {
-		return p
-	}
-	restoreConsole, fancy, ok := setupConsole()
-	if !ok {
-		restoreConsole()
-		return p
-	}
-	color := os.Getenv("NO_COLOR") == ""
-	scr, err := openScreen(ctx, cancel, os.Stdin, os.Stdout, int(os.Stdin.Fd()), color, fancy)
-	if err != nil {
-		restoreConsole()
-		return p
-	}
-	p.scr, p.tty, p.color = scr, true, color
-	p.closer = func() {
-		scr.close()
-		restoreConsole()
-	}
-	return p
-}
-
-// close leaves the full-screen interface; the log stays on the screen.
-func (p *prompter) close() { p.closer() }
-
-func (p *prompter) paint(code, text string) string { return paint(p.color, code, text) }
-
-func (p *prompter) println(text string) {
-	if p.scr != nil {
-		p.scr.logLine(text)
-		return
-	}
-	fmt.Fprintln(p.out, text)
-}
+func (p *prompter) println(text string) { fmt.Fprintln(p.out, text) }
 
 func (p *prompter) info(format string, args ...any) {
 	p.println("  " + p.paint(cyan, "->") + " " + fmt.Sprintf(format, args...))
@@ -105,59 +71,8 @@ func (p *prompter) detail(text string) {
 }
 
 func (p *prompter) step(n, total int, title string) {
-	if p.scr != nil {
-		p.scr.setStep(n, total, title)
-		p.println("")
-		p.println(p.paint(bold, fmt.Sprintf("[%d/%d] %s", n, total, title)))
-		return
-	}
 	bar := p.paint(green, strings.Repeat("━━", n)) + p.paint(dim, strings.Repeat("━━", total-n))
 	fmt.Fprintf(p.out, "\n%s %s\n", bar, p.paint(bold, fmt.Sprintf("[%d/%d] %s", n, total, title)))
-}
-
-// qr draws a QR code of link into the log. Plain mode has only the link.
-func (p *prompter) qr(link string) {
-	if !p.tty {
-		return
-	}
-	var b bytes.Buffer
-	qrterminal.GenerateWithConfig(link, qrterminal.Config{
-		Level: qrterminal.L, Writer: &b, HalfBlocks: true, QuietZone: 2,
-	})
-	p.println(strings.TrimRight(b.String(), "\n"))
-}
-
-var linkLine = regexp.MustCompile(`^https?://\S+$`)
-
-// output returns a writer for the output of a helper program: its lines go to
-// the log, and a lone link (the Yandex login) also gets a QR code.
-func (p *prompter) output() io.Writer {
-	return &lineWriter{line: func(line string) {
-		p.println("     " + line)
-		if link := strings.TrimSpace(line); linkLine.MatchString(link) {
-			p.qr(link)
-		}
-	}}
-}
-
-type lineWriter struct {
-	mu   sync.Mutex
-	buf  []byte
-	line func(string)
-}
-
-func (w *lineWriter) Write(data []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.buf = append(w.buf, data...)
-	for {
-		i := bytes.IndexByte(w.buf, '\n')
-		if i < 0 {
-			return len(data), nil
-		}
-		w.line(strings.TrimRight(string(w.buf[:i]), "\r"))
-		w.buf = w.buf[i+1:]
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -167,15 +82,36 @@ type spinner struct {
 	p    *prompter
 	mu   sync.Mutex
 	text string
+	quit chan struct{}
+	done chan struct{}
 }
 
 func (p *prompter) spin(text string) *spinner {
-	s := &spinner{p: p, text: text}
-	if p.scr != nil {
-		p.scr.setWidget(&spinWidget{text: text})
-	} else {
+	s := &spinner{p: p, text: text, quit: make(chan struct{}), done: make(chan struct{})}
+	if !p.tty {
 		p.info("%s", text)
+		close(s.done)
+		return s
 	}
+	go func() {
+		defer close(s.done)
+		start := time.Now()
+		ticker := time.NewTicker(120 * time.Millisecond)
+		defer ticker.Stop()
+		for frame := 0; ; frame++ {
+			s.mu.Lock()
+			line := s.text
+			s.mu.Unlock()
+			line = p.fit(fmt.Sprintf("%s (%dс)", line, int(time.Since(start).Seconds())), 4)
+			fmt.Fprintf(p.out, "\r\x1b[2K  %s %s", p.paint(cyan, string(`|/-\`[frame%4])), line)
+			select {
+			case <-s.quit:
+				fmt.Fprint(p.out, "\r\x1b[2K")
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	return s
 }
 
@@ -185,25 +121,15 @@ func (s *spinner) set(text string) {
 	changed := s.text != text
 	s.text = text
 	s.mu.Unlock()
-	if !changed {
-		return
-	}
-	if scr := s.p.scr; scr != nil {
-		scr.update(func() {
-			if w, ok := scr.widget.(*spinWidget); ok {
-				w.text = text
-			}
-		})
-	} else {
+	if changed && !s.p.tty {
 		s.p.info("%s", text)
 	}
 }
 
 // clear removes the spinner from the screen.
 func (s *spinner) clear() {
-	if s.p.scr != nil {
-		s.p.scr.setWidget(nil)
-	}
+	close(s.quit)
+	<-s.done
 }
 
 // finish replaces the spinner with the result of the operation.
@@ -212,17 +138,11 @@ func (s *spinner) finish(err error) {
 	if !s.p.tty {
 		return
 	}
-	mark := s.p.paint(green, "  ✓ ")
-	if !s.p.scr.fancy {
-		mark = s.p.paint(green, "  + ")
-	}
+	mark := s.p.paint(green, "√")
 	if err != nil {
-		mark = s.p.paint(red, "  × ")
+		mark = s.p.paint(red, "×")
 	}
-	s.mu.Lock()
-	text := s.text
-	s.mu.Unlock()
-	s.p.println(mark + text)
+	s.p.println("  " + mark + " " + s.text)
 }
 
 // task shows a spinner while run works.
@@ -260,26 +180,12 @@ func (p *prompter) line() (string, error) {
 }
 
 func (p *prompter) ask(question, fallback string) (string, error) {
-	var answer string
-	var err error
-	if p.scr != nil {
-		answer, err = p.scr.input(question, fallback, false)
-		answer = strings.TrimSpace(answer)
-		if err == nil {
-			shown := answer
-			if shown == "" {
-				shown = fallback
-			}
-			p.println(p.paint(green, "? ") + question + ": " + p.paint(cyan, shown))
-		}
-	} else {
-		prompt := p.paint(green, "?") + " " + p.paint(bold, question)
-		if fallback != "" {
-			prompt += " " + p.paint(dim, "["+fallback+"]")
-		}
-		fmt.Fprint(p.out, prompt+": ")
-		answer, err = p.line()
+	prompt := p.paint(green, "?") + " " + p.paint(bold, question)
+	if fallback != "" {
+		prompt += " " + p.paint(dim, "["+fallback+"]")
 	}
+	fmt.Fprint(p.out, prompt+": ")
+	answer, err := p.line()
 	if err != nil {
 		return "", err
 	}
@@ -297,20 +203,6 @@ func (p *prompter) askRequired(question, fallback string) (string, error) {
 			return answer, err
 		}
 	}
-}
-
-// password asks for a secret without showing it.
-func (p *prompter) password(question string) (string, error) {
-	if p.scr != nil {
-		return p.scr.input(question, "", true)
-	}
-	fmt.Fprint(p.out, question+": ")
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		secret, err := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Fprintln(p.out)
-		return string(secret), err
-	}
-	return p.line()
 }
 
 // confirm wants a typed answer: it guards irreversible actions, which a stray
@@ -331,14 +223,16 @@ func (p *prompter) confirm(question string) (bool, error) {
 }
 
 func (p *prompter) choose(title string, options ...string) (int, error) {
-	if p.scr != nil {
-		choice, err := p.scr.choose(title, options)
+	if p.tty {
+		p.println(p.paint(green, "?") + " " + p.paint(bold, title) + " " + p.paint(dim, "(стрелки и Enter)"))
+		state, err := term.MakeRaw(int(os.Stdin.Fd()))
 		if err == nil {
-			p.println(p.paint(green, "? ") + title + " " + p.paint(cyan, options[choice]))
+			defer term.Restore(int(os.Stdin.Fd()), state)
+			return p.menu(options)
 		}
-		return choice, err
+	} else {
+		p.println(title)
 	}
-	p.println(title)
 	for i, option := range options {
 		fmt.Fprintf(p.out, "  %d) %s\n", i+1, option)
 	}
@@ -351,4 +245,89 @@ func (p *prompter) choose(title string, options ...string) (int, error) {
 			return n - 1, nil
 		}
 	}
+}
+
+// menu runs in raw mode, so lines end with \r\n and Ctrl+C arrives as a byte.
+func (p *prompter) menu(options []string) (int, error) {
+	selected := 0
+	draw := func() {
+		for i, option := range options {
+			line := p.fit(fmt.Sprintf("%d. %s", i+1, option), 4)
+			if i == selected {
+				line = p.paint(cyan, "> "+line)
+			} else {
+				line = "  " + line
+			}
+			fmt.Fprintf(p.out, "\r\x1b[2K  %s\r\n", line)
+		}
+	}
+	fmt.Fprint(p.out, "\x1b[?25l")
+	defer fmt.Fprint(p.out, "\x1b[?25h")
+	draw()
+	for {
+		key, err := readKey(p.in)
+		if err != nil {
+			return 0, fmt.Errorf("ввод прерван: %w", err)
+		}
+		switch {
+		case key == "up":
+			selected = (selected + len(options) - 1) % len(options)
+		case key == "down":
+			selected = (selected + 1) % len(options)
+		case key == "interrupt":
+			return 0, errInterrupted
+		case key == "enter":
+			// Leave only the chosen line on the screen.
+			fmt.Fprintf(p.out, "\x1b[%dA\r\x1b[J  %s\r\n", len(options), p.paint(cyan, "> "+p.fit(options[selected], 4)))
+			return selected, nil
+		case len(key) == 1 && key[0] >= '1' && int(key[0]-'1') < len(options):
+			selected = int(key[0] - '1')
+		default:
+			continue
+		}
+		fmt.Fprintf(p.out, "\x1b[%dA", len(options))
+		draw()
+	}
+}
+
+func readKey(in *bufio.Reader) (string, error) {
+	b, err := in.ReadByte()
+	if err != nil {
+		return "", err
+	}
+	switch b {
+	case '\r', '\n':
+		return "enter", nil
+	case 3:
+		return "interrupt", nil
+	case 0x1b:
+		// An arrow key comes as one chunk; a lone Esc has nothing after it.
+		if in.Buffered() < 2 {
+			return "escape", nil
+		}
+		if next, _ := in.ReadByte(); next != '[' && next != 'O' {
+			return "escape", nil
+		}
+		switch final, _ := in.ReadByte(); final {
+		case 'A':
+			return "up", nil
+		case 'B':
+			return "down", nil
+		}
+		return "escape", nil
+	}
+	return string(rune(b)), nil
+}
+
+// fit cuts text to one terminal line: redrawing relies on lines not wrapping.
+func (p *prompter) fit(text string, margin int) string {
+	width := 80
+	if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil && w > 0 {
+		width = w
+	}
+	limit := max(width-margin-1, 10)
+	if runes := []rune(text); len(runes) > limit {
+		return string(runes[:limit-3]) + "..."
+	}
+	return text
 }

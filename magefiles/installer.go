@@ -19,10 +19,10 @@ type Installer mg.Namespace
 var installerDir = filepath.Join("cmd", "yartc-installer")
 
 // Build makes self-contained installers for Windows and Linux. Each one embeds
-// the station package, the server packages and the helper programs, so it needs neither Go nor the
+// the station package and the helper programs, so it needs neither Go nor the
 // repository.
 func (Installer) Build() error {
-	mg.Deps(Station.Package, Vds.Package)
+	mg.Deps(Station.Package)
 	if err := os.MkdirAll("dist", 0755); err != nil {
 		return err
 	}
@@ -54,9 +54,12 @@ func buildInstaller(bundle, goos, goarch, suffix string) error {
 	if err := sh.Copy(filepath.Join(bundle, filepath.Base(stationPackage)), stationPackage); err != nil {
 		return err
 	}
-	for _, arch := range vdsArches {
-		name := "YARTC-vds-linux-" + arch + ".tar.gz"
-		if err := sh.Copy(filepath.Join(bundle, name), filepath.Join("dist", name)); err != nil {
+	if goos == "windows" {
+		terminal, err := windowsTerminal()
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(bundle, "terminal.zip"), terminal, 0644); err != nil {
 			return err
 		}
 	}
