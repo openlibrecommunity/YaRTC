@@ -11,6 +11,11 @@ plugins {
 // "go tool mage android:build" creates it on first use.
 val signingDir = System.getenv("YARTC_SIGNING_DIR")?.let { File(it) }
 
+// Release APKs ship non-debuggable so a stolen device cannot attach a debugger
+// and read the live OAuth token / call config out of the process (issue #3).
+// Set YARTC_DEBUG=1 to build a debuggable release for local diagnostics.
+val debuggableRelease = System.getenv("YARTC_DEBUG") == "1"
+
 android {
     namespace = "cc.schizoware.alicertc"
     compileSdk = flutter.compileSdkVersion
@@ -48,6 +53,7 @@ android {
             signingConfig = signingConfigs.findByName("yartc") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = false
             isShrinkResources = false
+            isDebuggable = debuggableRelease
         }
     }
 
