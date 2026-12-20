@@ -15,8 +15,8 @@ VPN over a Yandex Station.
 `Supported platforms (installer)`
 
 <a href="https://github.com/openlibrecommunity/YaRTC/releases/latest/YARTC-installer-linux-amd64"><img src="https://cdn.simpleicons.org/linux?size=16" alt="YARTC-installer-linux"></a>
-<a href="https://github.com/openlibrecommunity/YaRTC/releases/latest/YARTC-installer-windows.exe">
-  <img src="./docs/windows.png" width="16" height="16" alt="Windows">
+<a href="https://github.com/openlibrecommunity/YaRTC/releases/latest/YARTC-installer-windows-amd64.exe">
+  <img src="./docs/Windows.png" width="16" height="16" alt="Windows">
 </a>
 
 </div>
