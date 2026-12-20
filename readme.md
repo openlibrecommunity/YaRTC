@@ -10,12 +10,12 @@ VPN over a Yandex Station.
 
 `Supported platforms (client)`
 
-<a href="https://github.com/openlibrecommunity/YaRTC/releases/latest/YARTC-android-arm64.apk"><img src="https://cdn.simpleicons.org/android?size=16" alt="yartc.apk"></a>
+<a href="https://github.com/openlibrecommunity/YaRTC/releases/latest/"><img src="https://cdn.simpleicons.org/android?size=16" alt="yartc.apk"></a>
 
 `Supported platforms (installer)`
 
-<a href="https://github.com/openlibrecommunity/YaRTC/releases/latest/YARTC-installer-linux-amd64"><img src="https://cdn.simpleicons.org/linux?size=16" alt="YARTC-installer-linux"></a>
-<a href="https://github.com/openlibrecommunity/YaRTC/releases/latest/YARTC-installer-windows-amd64.exe">
+<a href="https://github.com/openlibrecommunity/YaRTC/releases/latest"><img src="https://cdn.simpleicons.org/linux?size=16" alt="YARTC-installer-linux"></a>
+<a href="https://github.com/openlibrecommunity/YaRTC/releases/latest">
   <img src="./docs/Windows.png" width="16" height="16" alt="Windows">
 </a>
 
