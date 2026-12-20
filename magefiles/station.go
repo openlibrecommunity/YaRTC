@@ -168,7 +168,7 @@ paths:
 	// The staged yam.yaml lives in dist/station-stage, so the core in dist is
 	// one directory up.
 	yaml := fmt.Sprintf(`name: local/yartc-station
-version: 0.0.7
+version: 0.1.0
 license: MIT
 description: YARTC receiver for %s
 targets: [%s]

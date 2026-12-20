@@ -23,9 +23,9 @@ object UpdateChecker {
 
  fun currentVersion(c: Context): String {
   return try {
-   c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "0.5.0"
+   c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "0.1.0"
   } catch (_: Exception) {
-   "0.5.0"
+   "0.1.0"
   }
  }
 
