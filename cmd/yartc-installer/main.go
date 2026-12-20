@@ -29,6 +29,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 	"golang.org/x/term"
+
+	"yartc/internal/stationprobe"
 )
 
 const (
@@ -98,15 +100,14 @@ func run(ctx context.Context, ui *prompter, adb, station string) error {
 		run   func(context.Context) error
 	}
 	// The station is connected before configuration so that a previous
-	// Alice-call install on it can supply the OAuth client automatically.
+	// Alice-call install on it can supply the OAuth client automatically, and
+	// before the package is readied so that prepackage can detect the model.
 	steps := []step{
 		{"Cloud-профиль с телефона", in.phoneCloud},
 		{"Подключение к станции", in.connect},
+		{"Модель станции и пакет", in.prepackage},
 		{"Конфигурация станции и вход в Яндекс", in.configure},
 		{"Установка на станцию", in.deploy},
-	}
-	if !tools.bundled {
-		steps = append([]step{{"Сборка пакета", in.build}}, steps...)
 	}
 	defer func() {
 		if in.remote != nil {
@@ -197,14 +198,90 @@ func (in *installer) adbOutput(ctx context.Context, args ...string) (string, err
 // ---------------------------------------------------------------------------
 // Build and configuration
 
-func (in *installer) build(ctx context.Context) error {
+// fallbackPlatform is the model the installer has always built; an unreadable or
+// unrecognised device tree falls back to it.
+const fallbackPlatform = "bergamot"
+
+// prepackage detects the connected speaker and readies the station package for
+// its model (issue #6): a release binary picks the matching embedded package, a
+// repository checkout builds it. Detection runs over the shell connect opened.
+func (in *installer) prepackage(ctx context.Context) error {
+	plan := in.detectPlan(ctx)
+	if in.tools.bundled {
+		return in.pickPackage(plan)
+	}
+	return in.buildPackage(ctx, plan)
+}
+
+// detectPlan identifies the speaker and reports the model. It never fails: a
+// failed probe or an unrecognised model yields an empty platform, which
+// pickPackage/buildPackage resolve to the bergamot fallback.
+func (in *installer) detectPlan(ctx context.Context) stationprobe.BuildPlan {
+	det, err := stationprobe.Detect(ctx, in.remote)
+	if err != nil {
+		in.ui.warn("Не удалось определить модель станции (%v), беру Mini 3 (bergamot).", err)
+		return stationprobe.BuildPlan{}
+	}
+	plan := det.Plan()
+	switch {
+	case plan.Platform == "":
+		in.ui.warn("Модель станции не распознана, беру Mini 3 (bergamot).")
+	case det.Known:
+		in.ui.info("станция: %s (%s)", plan.Label, plan.Platform)
+	default:
+		in.ui.warn("Станция не в списке известных, пробую платформу %q.", plan.Platform)
+	}
+	return plan
+}
+
+// pickPackage copies the embedded package for plan's platform to tools.pkg,
+// falling back to bergamot when the detected model has none bundled.
+func (in *installer) pickPackage(plan stationprobe.BuildPlan) error {
+	src := in.tools.packages[plan.Platform]
+	if src == "" {
+		if plan.Platform != "" {
+			in.ui.warn("Для платформы %q нет встроенного пакета, беру Mini 3 (bergamot).", plan.Platform)
+		}
+		src = in.tools.packages[fallbackPlatform]
+	}
+	if src == "" {
+		return errors.New("в сборке нет подходящего пакета станции")
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(in.tools.pkg, data, 0600)
+}
+
+// buildPackage runs mage to build the station package for plan; an empty plan
+// lets mage use its bergamot defaults.
+func (in *installer) buildPackage(ctx context.Context, plan stationprobe.BuildPlan) error {
 	return in.ui.task("сборка пакета станции", func() error {
-		out, err := in.helper(ctx, []string{"go"}, "tool", "mage", "station:package").CombinedOutput()
+		cmd := in.helper(ctx, []string{"go"}, "tool", "mage", "station:package")
+		cmd.Env = append(os.Environ(), planEnv(plan)...)
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("mage: %w\n%s", err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	})
+}
+
+// planEnv turns a build plan into the YARTC_STATION_* variables mage reads. An
+// empty platform returns nil, so mage keeps its bergamot defaults.
+func planEnv(plan stationprobe.BuildPlan) []string {
+	if plan.Platform == "" {
+		return nil
+	}
+	return []string{
+		"YARTC_STATION_PLATFORM=" + plan.Platform,
+		"YARTC_STATION_LABEL=" + plan.Label,
+		"YARTC_STATION_GOARCH=" + plan.CoreGOARCH,
+		"YARTC_STATION_GOARM=" + plan.CoreGOARM,
+		"YARTC_STATION_PROFILE_ARCH=" + plan.ProfileArch,
+		"YARTC_STATION_PROFILE_TRIPLE=" + plan.ProfileTriple,
+	}
 }
 
 // configure creates dashboard-setup.json and exit.json around the profile that

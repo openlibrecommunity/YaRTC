@@ -13,11 +13,12 @@ import (
 // tools says where the station package and the two helper programs come from:
 // the repository (built with Go) or the files embedded in a release binary.
 type tools struct {
-	dir     string   // working directory of the helpers
-	pkg     string   // YARTC-station.yampkg
-	prepare []string // yartc-prepare command line
-	cloud   []string // yartc-cloud command line
-	bundled bool
+	dir      string            // working directory of the helpers
+	pkg      string            // YARTC-station.yampkg, the package to deploy
+	packages map[string]string // platform id -> embedded package path (bundled only)
+	prepare  []string          // yartc-prepare command line
+	cloud    []string          // yartc-cloud command line
+	bundled  bool
 }
 
 // findTools returns the tools and a function that removes extracted files.
@@ -55,23 +56,61 @@ func extractTools(files fs.FS, cwd string) (tools, func(), error) {
 		suffix = ".exe"
 	}
 	t := tools{
-		dir:     cwd,
-		pkg:     filepath.Join(tmp, packageFile),
-		prepare: []string{filepath.Join(tmp, "yartc-prepare"+suffix)},
-		cloud:   []string{filepath.Join(tmp, "yartc-cloud"+suffix)},
-		bundled: true,
+		dir:      cwd,
+		pkg:      filepath.Join(tmp, packageFile), // filled by pickPackage after detection
+		packages: map[string]string{},
+		prepare:  []string{filepath.Join(tmp, "yartc-prepare"+suffix)},
+		cloud:    []string{filepath.Join(tmp, "yartc-cloud"+suffix)},
+		bundled:  true,
 	}
-	for _, path := range []string{t.pkg, t.prepare[0], t.cloud[0]} {
-		data, err := fs.ReadFile(files, filepath.Base(path))
-		if err == nil {
-			err = os.WriteFile(path, data, 0700)
-		}
-		if err != nil {
+	for _, path := range []string{t.prepare[0], t.cloud[0]} {
+		if err := extractFile(files, filepath.Base(path), path); err != nil {
 			cleanup()
 			return tools{}, nil, err
 		}
 	}
+	// One station package per known platform; pickPackage selects the right one
+	// after the speaker is detected.
+	entries, err := fs.ReadDir(files, ".")
+	if err != nil {
+		cleanup()
+		return tools{}, nil, err
+	}
+	for _, e := range entries {
+		platform, ok := platformFromPackage(e.Name())
+		if !ok {
+			continue
+		}
+		dst := filepath.Join(tmp, e.Name())
+		if err := extractFile(files, e.Name(), dst); err != nil {
+			cleanup()
+			return tools{}, nil, err
+		}
+		t.packages[platform] = dst
+	}
+	if len(t.packages) == 0 {
+		cleanup()
+		return tools{}, nil, errors.New("в сборке нет пакетов станции")
+	}
 	return t, cleanup, nil
+}
+
+func extractFile(files fs.FS, name, dst string) error {
+	data, err := fs.ReadFile(files, name)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0700)
+}
+
+// platformFromPackage parses a bundled "YARTC-station-<platform>.yampkg" name.
+func platformFromPackage(name string) (string, bool) {
+	const prefix, suffix = "YARTC-station-", ".yampkg"
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, suffix) {
+		return "", false
+	}
+	id := name[len(prefix) : len(name)-len(suffix)]
+	return id, id != ""
 }
 
 func findRepo(dir string) (string, error) {

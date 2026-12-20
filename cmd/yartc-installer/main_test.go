@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"yartc/internal/stationprobe"
 )
 
 func TestUSBDevicesSkipStation(t *testing.T) {
@@ -196,6 +198,34 @@ func TestCloudFromFile(t *testing.T) {
 	}
 }
 
+func TestPickPackageFallback(t *testing.T) {
+	tmp := t.TempDir()
+	berg := filepath.Join(tmp, "YARTC-station-bergamot.yampkg")
+	if err := os.WriteFile(berg, []byte("berg"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	in := &installer{
+		ui: newPrompter(strings.NewReader(""), io.Discard),
+		tools: tools{
+			pkg:      filepath.Join(tmp, packageFile),
+			packages: map[string]string{"bergamot": berg},
+		},
+	}
+	// A detected platform with no bundled package falls back to bergamot.
+	unknown := stationprobe.BuildPlan{Platform: "yandexmidi", Label: "Yandex Station 2"}
+	if err := in.pickPackage(unknown); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(in.tools.pkg); string(data) != "berg" {
+		t.Fatalf("fallback package = %q, want berg", data)
+	}
+	// With no bergamot either, there is nothing to install.
+	in.tools.packages = map[string]string{}
+	if err := in.pickPackage(unknown); err == nil {
+		t.Fatal("expected an error when no package is available")
+	}
+}
+
 func TestMenuKeys(t *testing.T) {
 	for keys, want := range map[string]int{
 		"\r": 0, "\x1b[B\r": 1, "\x1bOB\x1b[B\r": 2, "\x1b[A\r": 2, "\x1b[B\x1b[A\r": 0, "3\r": 2, "9x\r": 0,
@@ -216,7 +246,11 @@ func TestExtractTools(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
 	}
-	files := fstest.MapFS{packageFile: {Data: []byte("pkg")}, "yartc-prepare" + suffix: {Data: []byte("p")}}
+	// A bundle missing a helper must fail, even with a station package present.
+	files := fstest.MapFS{
+		"YARTC-station-bergamot.yampkg": {Data: []byte("pkg")},
+		"yartc-prepare" + suffix:        {Data: []byte("p")},
+	}
 	if _, _, err := findTools(files); err == nil {
 		t.Fatal("incomplete bundle must fail")
 	}
@@ -225,8 +259,20 @@ func TestExtractTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(got.pkg); string(data) != "pkg" || !got.bundled {
-		t.Fatalf("got %q %+v", data, got)
+	if !got.bundled {
+		t.Fatalf("expected bundled tools, got %+v", got)
+	}
+	if data, _ := os.ReadFile(got.packages["bergamot"]); string(data) != "pkg" {
+		t.Fatalf("bergamot package = %q", data)
+	}
+	// pickPackage copies the embedded package for the detected platform to pkg.
+	in := &installer{tools: got, ui: newPrompter(strings.NewReader(""), io.Discard)}
+	p, _ := stationprobe.Lookup("bergamot")
+	if err := in.pickPackage((stationprobe.Detection{Platform: p, Known: true, Uname: "aarch64"}).Plan()); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(got.pkg); string(data) != "pkg" {
+		t.Fatalf("picked package = %q", data)
 	}
 	cleanup()
 	if exists(got.pkg) {

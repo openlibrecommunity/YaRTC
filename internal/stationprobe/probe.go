@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"yartc/internal/yandex"
@@ -68,7 +69,15 @@ type Detection struct {
 
 // yandexCompatible pulls the platform name out of a `yandex,<name>` entry, e.g.
 // "yandex,bergamot-evt1" -> "bergamot" (the -evtN board revision is dropped).
-var yandexCompatible = regexp.MustCompile(`^yandex,([a-z0-9_]+?)(?:-evt[0-9]+)?$`)
+// The name may contain hyphens: retail Station 2 reports "yandex,station-midi".
+var yandexCompatible = regexp.MustCompile(`^yandex,([a-z0-9_-]+?)(?:-evt[0-9]+)?$`)
+
+// dtAlias maps a device-tree `yandex,<name>` to its YAM platform id when the two
+// differ. Retail Yandex Station 2 reports "station-midi" in the device tree but
+// packs as the "yandexmidi" platform (issue #6).
+var dtAlias = map[string]string{
+	"station-midi": "yandexmidi",
+}
 
 // Detect reads the speaker's identity over the shell and resolves a build
 // target. It never fails on a missing file; fields it cannot read stay empty.
@@ -119,6 +128,9 @@ func (d *Detection) resolvePlatform() {
 			break
 		}
 	}
+	if yam, ok := dtAlias[name]; ok {
+		name = yam
+	}
 	if p, ok := known[name]; ok {
 		d.Platform, d.Known = p, true
 		return
@@ -151,6 +163,18 @@ func normUname(m string) string { return strings.ToLower(strings.TrimSpace(m)) }
 func Lookup(id string) (Platform, bool) {
 	p, ok := known[id]
 	return p, ok
+}
+
+// KnownPlatforms returns every known platform, sorted by id. The installer
+// prebuilds one station package per entry so it can serve any model it detects
+// without a toolchain on the user's machine.
+func KnownPlatforms() []Platform {
+	out := make([]Platform, 0, len(known))
+	for _, p := range known {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 // BuildPlan is everything needed to build and pack the station for a speaker:

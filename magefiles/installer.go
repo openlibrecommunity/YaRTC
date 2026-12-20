@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -22,7 +23,7 @@ var installerDir = filepath.Join("cmd", "yartc-installer")
 // the station package and the helper programs, so it needs neither Go nor the
 // repository.
 func (Installer) Build() error {
-	mg.Deps(Station.Package)
+	mg.Deps(Station.PackageAll)
 	if err := os.MkdirAll("dist", 0755); err != nil {
 		return err
 	}
@@ -51,8 +52,19 @@ func buildInstaller(bundle, goos, goarch, suffix string) error {
 	if err := os.MkdirAll(bundle, 0755); err != nil {
 		return err
 	}
-	if err := sh.Copy(filepath.Join(bundle, filepath.Base(stationPackage)), stationPackage); err != nil {
+	// Embed one station package per known platform; the installer picks the one
+	// matching the speaker it detects (issue #6).
+	packages, err := filepath.Glob(filepath.Join("dist", "YARTC-station-*.yampkg"))
+	if err != nil {
 		return err
+	}
+	if len(packages) == 0 {
+		return fmt.Errorf("no station packages in dist; run mage station:packageAll")
+	}
+	for _, pkg := range packages {
+		if err := sh.Copy(filepath.Join(bundle, filepath.Base(pkg)), pkg); err != nil {
+			return err
+		}
 	}
 	if goos == "windows" {
 		terminal, err := windowsTerminal()

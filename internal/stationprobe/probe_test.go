@@ -59,6 +59,26 @@ func TestDetectKnownBergamot(t *testing.T) {
 	}
 }
 
+func TestDetectStation2Midi(t *testing.T) {
+	// Retail Station 2 reports the hyphenated "yandex,station-midi" in the device
+	// tree, which must resolve to the "yandexmidi" YAM platform (issue #6).
+	r := fakeRunner{detect: detectOut("yandex,station-midi|amlogic, axg",
+		"axg_midi_default", "Yandex Station 2", "aarch64")}
+	d, err := Detect(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Known || d.Platform.ID != "yandexmidi" {
+		t.Fatalf("platform = %q known=%v, want yandexmidi/true", d.Platform.ID, d.Known)
+	}
+	if d.Platform.GOARCH != "arm64" {
+		t.Fatalf("GOARCH = %q, want arm64", d.Platform.GOARCH)
+	}
+	if p := d.Plan(); p.Label != "Yandex Station 2" {
+		t.Fatalf("label = %q, want Yandex Station 2", p.Label)
+	}
+}
+
 func TestDetectUnknownFallsBackToUname(t *testing.T) {
 	// A model not in the table still resolves to a buildable target (issue #6).
 	r := fakeRunner{detect: detectOut("yandex,newspeaker|amlogic, axg", "", "Yandex New Speaker", "aarch64")}

@@ -11,6 +11,7 @@ import (
 	"github.com/magefile/mage/mg"
 	"github.com/magefile/mage/sh"
 	"yartc/internal/buildutil"
+	"yartc/internal/stationprobe"
 )
 
 // Station builds the receiver that runs on the speaker.
@@ -59,8 +60,9 @@ func (b stationBuild) coreName() string {
 
 // Build cross-compiles the receiver core for the detected speaker (Mini 3 ARMv7
 // by default).
-func (Station) Build() error {
-	b := stationTarget()
+func (Station) Build() error { return buildStationCore(stationTarget()) }
+
+func buildStationCore(b stationBuild) error {
 	if err := os.MkdirAll("dist", 0755); err != nil {
 		return err
 	}
@@ -76,8 +78,47 @@ func (Station) Build() error {
 // platform. It stages deploy/station, rewriting yam.yaml's target and core path
 // and writing the platform profile, so one template serves every model.
 func (Station) Package() error {
-	mg.Deps(Station.Build)
 	b := stationTarget()
+	if err := buildStationCore(b); err != nil {
+		return err
+	}
+	return packStation(b, stationPackage)
+}
+
+// PackageAll builds and packs the receiver for every known platform, writing
+// dist/YARTC-station-<platform>.yampkg. The installer embeds all of them and
+// picks the one matching the speaker it detects (issue #6), so it serves any
+// model without a Go toolchain on the user's machine.
+func (Station) PackageAll() error {
+	for _, p := range stationprobe.KnownPlatforms() {
+		b := platformBuild(p)
+		if err := buildStationCore(b); err != nil {
+			return err
+		}
+		out := filepath.Join("dist", "YARTC-station-"+b.platform+".yampkg")
+		if err := packStation(b, out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// platformBuild turns a known platform into a build target. The YAM profile is
+// aarch64 for every current speaker (the SoC is 64-bit even on the armv7 Mini 3
+// core), so packages prebuild without the device's uname.
+func platformBuild(p stationprobe.Platform) stationBuild {
+	return stationBuild{
+		platform:      p.ID,
+		label:         p.Label,
+		goarch:        p.GOARCH,
+		goarm:         p.GOARM,
+		profileArch:   "aarch64",
+		profileTriple: "aarch64-unknown-linux-musl",
+	}
+}
+
+// packStation stages deploy/station for b and packs it into output.
+func packStation(b stationBuild, output string) error {
 	publisher, err := yamPublisher()
 	if err != nil {
 		return err
@@ -88,10 +129,10 @@ func (Station) Package() error {
 		return err
 	}
 	if err := sh.RunV(publisher, "pack", "--source", stage, "--platform", b.platform,
-		"--profiles", filepath.Join(stage, "platforms"), "--output", stationPackage); err != nil {
+		"--profiles", filepath.Join(stage, "platforms"), "--output", output); err != nil {
 		return err
 	}
-	return buildutil.WriteChecksum(stationPackage)
+	return buildutil.WriteChecksum(output)
 }
 
 // stageStation copies the station template into stage and rewrites the parts
