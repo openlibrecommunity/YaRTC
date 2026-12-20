@@ -16,7 +16,7 @@ VPN over a Yandex Station.
 
 <a href="https://github.com/openlibrecommunity/YaRTC/releases/latest/YARTC-installer-linux-amd64"><img src="https://cdn.simpleicons.org/linux?size=16" alt="YARTC-installer-linux"></a>
 <a href="https://github.com/openlibrecommunity/YaRTC/releases/latest/YARTC-installer-windows.exe">
-  <img src="./assets/windows.svg" width="16" height="16" alt="Windows">
+  <img src="./docs/windows.svg" width="16" height="16" alt="Windows">
 </a>
 
 </div>
